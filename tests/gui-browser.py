@@ -244,6 +244,12 @@ with sync_playwright() as pw:
     # research.ipynb side by side
     new_name = f"New{int(time.time())}"                  # unique, also in a reused workspace
     page.goto(BASE + "#/")
+    # the Workspace page: New project first, folded (this workspace has projects), then Projects
+    expect(page.locator("#newproj")).not_to_have_attribute("open", "")
+    if [h.strip() for h in page.locator(".col-left h2").all_inner_texts()][:2] != ["New project", "Projects"]:
+        raise SystemExit(f"workspace: left column {page.locator('.col-left h2').all_inner_texts()}")
+    if page.locator("#newproj").get_attribute("open") is None:          # folded once projects exist
+        page.locator("#newproj summary").click()
     page.locator("#pname").fill(new_name)
     page.locator("#ptmpl").select_option("empty")
     page.get_by_role("button", name="Create project").click()
@@ -289,6 +295,8 @@ with sync_playwright() as pw:
     expect(page.frame_locator("iframe.lab").locator(".lm-DockPanel-tabBar .lm-TabBar-tabLabel")).to_have_text(
         ["main.py", "research.ipynb"], timeout=120_000)
     page.goto(BASE + "#/")
+    if page.locator("#newproj").get_attribute("open") is None:          # folded once projects exist
+        page.locator("#newproj summary").click()
     page.locator("#pname").fill(new_name)
     page.get_by_role("button", name="Create project").click()
     expect(page.locator("#pstate")).to_contain_text("already exists")

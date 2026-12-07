@@ -38,12 +38,7 @@ export async function pageWorkspace() {
   app.innerHTML = `<div class="dashhead"><h1>Workspace</h1></div>
     <div class="cols wide-left">
       <div class="col-left">
-        <div class="panel"><div class="row" style="justify-content:space-between"><h2>Projects</h2>
-          <a href="#/research" class="small" title="JupyterLab on the whole workspace: every project's files and a terminal">Open JupyterLab (all files)</a></div>
-          ${w.projects.length ? `<p class="muted small">Open a project's research by its name, its backtests and live runs from their columns, or pick it in the top bar.</p>
-          <div class="scroll"><table class="runs"><tr><th>Project</th><th class="num">Backtests</th><th>Last backtest</th><th class="num">Live runs</th><th>Last live run</th></tr>${proj}</table></div>`
-          : `<p class="muted">No projects yet: create one below.</p>`}</div>
-        <div class="panel" id="newproj"><h2>New project</h2>
+        <details class="panel" id="newproj" ${w.projects.length ? "" : "open"}><summary><h2>New project</h2></summary>
           <p class="muted small">Creates the strategy (<code>main.py</code>, or <code>Main.cs</code> in C#) from a template, the KRX models and
             a research notebook (<code>research.ipynb</code>), then opens them in the project's Research dashboard.</p>
           <div class="grid2">
@@ -53,7 +48,12 @@ export async function pageWorkspace() {
           <label class="field">Template<select id="ptmpl">${w.templates.map(t =>
             `<option value="${esc(t)}">${esc(t)}${TEMPLATE_INFO[t] ? " — " + esc(TEMPLATE_INFO[t]) : ""}</option>`).join("")}</select></label>
           <div class="row"><button id="pcreate">Create project</button><span id="pstate" class="muted"></span></div>
-        </div>
+        </details>
+        <div class="panel"><div class="row" style="justify-content:space-between"><h2>Projects</h2>
+          <a href="#/research" class="small" title="JupyterLab on the whole workspace: every project's files and a terminal">Open JupyterLab (all files)</a></div>
+          ${w.projects.length ? `<p class="muted small">Open a project's research by its name, its backtests and live runs from their columns, or pick it in the top bar.</p>
+          <div class="scroll"><table class="runs"><tr><th>Project</th><th class="num">Backtests</th><th>Last backtest</th><th class="num">Live runs</th><th>Last live run</th></tr>${proj}</table></div>`
+          : `<p class="muted">No projects yet: create one with <b>New project</b> above.</p>`}</div>
       </div>
       <div class="col-right">
         <div class="panel"><h2>KRX data</h2>${d.error ? `<div class="err">${esc(d.error)}</div>` : `<table>

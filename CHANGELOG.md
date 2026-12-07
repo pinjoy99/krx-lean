@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.38 — 2026-12-07
+
+- `klean schedule status`: "last run" is the last run that did something (traded a day, or failed),
+  not the evening's second pre-open slot that only skipped.
+- Workspace dashboard: *New project* comes first, above *Projects*, as a box that unfolds (folded
+  once the workspace has projects, open in an empty one).
+
 ## 0.0.37 — 2026-11-27
 
 - Fix: an edit made in Research right before switching to another dashboard or project could be

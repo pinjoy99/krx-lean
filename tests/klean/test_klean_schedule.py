@@ -176,6 +176,19 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(len(st["data"]["managed"]), 1)
         self.assertIn("next due:", out.getvalue())
 
+    def test_last_run_is_the_last_one_that_did_something(self):
+        log = Path(self.tmp.name) / "kis.log"                       # the reported log: the 19:35 runs skip
+        log.write_text("=== Sun Nov 29 18:35:06 EST 2026\n$ python -m py_compile main.py\n"
+                       "klean: live top10/x: trading day 2026-11-27\n"
+                       "=== Mon Nov 30 18:35:08 EST 2026\nklean: live top10/x: trading day 2026-11-30\n"
+                       "=== Mon Nov 30 19:35:07 EST 2026\nklean: live top10/x (KIS-PAPER): ... skipped\n"
+                       "nothing new to run (no trading days after the last one processed)\n")
+        self.assertEqual(schedule.last_log(log), "Mon Nov 30 18:35:08 EST 2026 … klean: live top10/x: trading day 2026-11-30")
+        log.write_text("=== Tue\nnothing new to run (no trading days after the last one processed)\n")      # nothing traded yet
+        self.assertEqual(schedule.last_log(log), "Tue … nothing new to run (no trading days after the last one processed)")
+        log.write_text("=== Wed\nklean: live top10/x: 2026-12-01 FAILED: no data\n=== Wed later\nnothing new to run\n")
+        self.assertIn("FAILED", schedule.last_log(log))                                         # a failure counts
+
     def test_another_workspace_is_left_alone(self):
         other = Workspace(root=self.ws.root.parent / "other", lean_root=self.ws.lean_root)
         with tz("UTC"), contextlib.redirect_stdout(io.StringIO()):

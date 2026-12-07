@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -220,12 +221,24 @@ def status(ws: Workspace, log=print) -> dict:
 
 
 def last_log(path: Path) -> str:
-    """The last "=== <date>" line of a job's log, and its last line."""
+    """The last run in a job's log that did something (traded a day, or failed), else the last run:
+    its "=== <date>" and its main line. (A run outside the pre-open window only says "skipped".)"""
     if not path.exists():
         return ""
-    lines = [ln for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
-    starts = [ln for ln in lines if ln.startswith("=== ")]
-    return f"{starts[-1][4:]} … {lines[-1][:160]}" if starts else ""
+    blocks: list[list[str]] = []
+    for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if ln.startswith("=== "):
+            blocks.append([ln])
+        elif ln.strip() and blocks:
+            blocks[-1].append(ln)
+    if not blocks:
+        return ""
+    # "trading day 2026-11-30" (not "no trading days after ..."), or a failure
+    busy = re.compile(r"trading day \d{4}-\d\d-\d\d|FAILED|Traceback|\berror\b", re.IGNORECASE)
+    worked = [b for b in blocks if any(busy.search(ln) for ln in b[1:])]
+    block = worked[-1] if worked else blocks[-1]
+    main = next((ln for ln in reversed(block[1:]) if busy.search(ln)), block[-1] if len(block) > 1 else "")
+    return f"{block[0][4:]} … {main.strip()[:160]}"
 
 
 def cron_service_note() -> str:
