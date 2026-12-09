@@ -369,10 +369,16 @@ def shutdown_kernels(port: int, token: str, prefix: str) -> int:
     return len(sessions)
 
 
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def free_port(prefer: int = 0) -> int:
+    """`prefer` if it's free (so an SSH tunnel command can name it in advance), else any free port."""
+    for want in ((prefer, 0) if prefer else (0,)):
+        try:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", want))
+                return s.getsockname()[1]
+        except OSError:
+            continue
+    raise KleanError("no free port")
 
 
 def jupyter_command(ws: Workspace, root: Path, port: int, token: str, frame_ancestors: str = "") -> list[str]:
@@ -418,12 +424,13 @@ def wait_ready(proc: subprocess.Popen, port: int, token: str, seconds: float = 1
     return False
 
 
-def start_workspace_server(ws: Workspace, frame_ancestors: str, output=None) -> tuple[subprocess.Popen, int, str]:
+def start_workspace_server(ws: Workspace, frame_ancestors: str, output=None,
+                           prefer_port: int = 0) -> tuple[subprocess.Popen, int, str]:
     """JupyterLab over the whole workspace for `klean gui` (packages must be installed already).
     Notebooks run in their own folder, so a project's notebook imports that project's modules.
     Returns (process, port, token)."""
     env = prepare(ws)
-    port, token = free_port(), secrets.token_urlsafe(24)
+    port, token = free_port(prefer_port), secrets.token_urlsafe(24)
     cmd = jupyter_command(ws, ws.root, port, token, frame_ancestors)
     return subprocess.Popen(cmd, cwd=ws.root, env={**os.environ, **env}, stdout=output, stderr=output), port, token
 

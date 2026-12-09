@@ -1,14 +1,17 @@
 """`klean gui`: a local web page for the workspace: projects, runs, results charts, comparisons,
 optimizations, LEAN reports, and starting backtests. Standard library only; the page draws its charts itself (no CDN).
 
-Safety: listens on 127.0.0.1 only, every request needs the random token in the URL printed at
+Safety: listens on 127.0.0.1 only (from another computer: the SSH tunnel it prints), every request needs the random token in the URL printed at
 start-up (so other web pages in the browser can't call it), and every project or run it touches
 must be inside the workspace.
 """
 
 from __future__ import annotations
 
+import getpass
 import json
+import os
+import socket
 import zipfile
 import platform
 import re
@@ -586,8 +589,12 @@ class Jobs:
             folder.mkdir(parents=True, exist_ok=True)
             log = open(folder / "jupyter.log", "w")
             origins = f"http://127.0.0.1:{gui_port} http://localhost:{gui_port}"
-            proc, port, token = research.start_workspace_server(ws, origins, output=log)
+            proc, port, token = research.start_workspace_server(ws, origins, output=log,
+                                                                prefer_port=research_port(gui_port))
             nb.update(proc=proc, port=port, token=token)
+            if port != research_port(gui_port):
+                print(f"Research is on port {port} ({research_port(gui_port)} was taken); over SSH also forward it:"
+                      f" -L {port}:127.0.0.1:{port}", flush=True)
             deadline = time.time() + 120
             while time.time() < deadline:
                 if proc.poll() is not None:
@@ -764,12 +771,40 @@ def open_page(url: str) -> None:
         webbrowser.open(url)
 
 
+def research_port(gui_port: int) -> int:
+    """JupyterLab's port: the GUI's + 1 when free, so one SSH command can forward both."""
+    return gui_port + 1 if 0 < gui_port < 65535 else 0
+
+
+def ssh_host() -> str:
+    """The address another computer reaches this one at: the one this SSH session came in on,
+    else the host name."""
+    conn = os.environ.get("SSH_CONNECTION", "").split()     # client_ip client_port server_ip server_port
+    host = conn[2] if len(conn) == 4 else socket.gethostname()
+    return f"[{host}]" if ":" in host else host
+
+
+def tunnel_hint(gui_port: int, fixed: bool) -> str:
+    """The SSH command for opening the page from another computer (klean listens on 127.0.0.1 only)."""
+    jp = research_port(gui_port)
+    try:
+        user = getpass.getuser() + "@"
+    except Exception:            # no user name in the environment or the password database
+        user = ""
+    cmd = f"ssh -N -L {gui_port}:127.0.0.1:{gui_port} -L {jp}:127.0.0.1:{jp} {user}{ssh_host()}"
+    lines = ["From another computer: run this there, then open the URL above in its browser:", f"  {cmd}"]
+    if not fixed:
+        lines.append(f"  (the port changes at each start; `klean gui --port {gui_port}` keeps it)")
+    return "\n".join(lines)
+
+
 def serve(ws: Workspace, port: int = 0, open_browser: bool = True, token: str | None = None) -> None:
     token = token or secrets.token_urlsafe(24)
     jobs = Jobs()
     server = LocalServer(("127.0.0.1", port), make_handler(ws, token, jobs))
     url = f"http://127.0.0.1:{server.server_address[1]}/?token={token}"
-    print(f"klean gui for {ws.root}\n  {url}\n(Ctrl+C to stop)", flush=True)
+    print(f"klean gui for {ws.root}\n  {url}\n{tunnel_hint(server.server_address[1], fixed=bool(port))}\n"
+          "(Ctrl+C to stop)", flush=True)
     if open_browser:
         threading.Timer(0.5, lambda: open_page(url)).start()
     def stop(*_):                 # `kill` should clean up like Ctrl+C does

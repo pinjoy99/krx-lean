@@ -187,7 +187,22 @@ charts makes long periods easier to read.
 
 It listens on 127.0.0.1 only and needs the token in the printed URL; keep that URL to yourself.
 Under WSL2 the page opens in your Windows browser (with `wslu` installed), or open the printed
-URL yourself. Stop it with Ctrl+C or by closing its terminal (JupyterLab stops with it).
+URL yourself.
+
+**From another computer.** Use an SSH tunnel; `klean gui` prints the command to run on the other
+computer, for example:
+
+```text
+klean gui for /home/pinjoy/krx-demo
+  http://127.0.0.1:8765/?token=…
+From another computer: run this there, then open the URL above in its browser:
+  ssh -N -L 8765:127.0.0.1:8765 -L 8766:127.0.0.1:8766 pinjoy@192.168.0.23
+```
+
+It forwards two ports: the page's and Research's (JupyterLab runs on the page's port + 1 when
+that's free; if it isn't, klean prints the extra `-L` to add when Research starts). The address is
+the one your SSH session came in on, else the computer's name. Without `--port` the port changes
+at each start, so use a fixed one (`klean gui --port 8765 --no-browser`) to keep the command the same. Stop it with Ctrl+C or by closing its terminal (JupyterLab stops with it).
 *Delete*
 removes a run's folder for good, after asking; only runs in a project's `backtests/` folder can
 be renamed or deleted, and never one that is still running. To edit a strategy, open its

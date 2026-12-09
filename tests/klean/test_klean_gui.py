@@ -133,6 +133,31 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(server.server_name, "127.0.0.1")
         server.server_close()
 
+    def test_tunnel_hint(self):
+        # one SSH command forwards the page and Research (JupyterLab on the GUI's port + 1)
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"SSH_CONNECTION": "192.168.0.9 51000 192.168.0.23 22"}), \
+                mock.patch("getpass.getuser", return_value="pinjoy"):
+            hint = gui.tunnel_hint(8765, fixed=True)
+            self.assertIn("ssh -N -L 8765:127.0.0.1:8765 -L 8766:127.0.0.1:8766 pinjoy@192.168.0.23", hint)
+            self.assertNotIn("--port", hint)
+            self.assertIn("klean gui --port 40123", gui.tunnel_hint(40123, fixed=False))
+        with mock.patch.dict(os.environ, {"SSH_CONNECTION": "::1 51000 fe80::2 22"}):
+            self.assertIn("@[fe80::2]", gui.tunnel_hint(8765, fixed=True))
+        env = {k: v for k, v in os.environ.items() if k != "SSH_CONNECTION"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("socket.gethostname", return_value="mate"):
+            self.assertIn("@mate", gui.tunnel_hint(8765, fixed=True))
+
+    def test_research_port_prefers_gui_port_plus_one(self):
+        import socket
+        from klean import research
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            taken = s.getsockname()[1]
+            self.assertNotEqual(research.free_port(taken), taken)     # taken: any other free one
+        self.assertEqual(gui.research_port(8765), 8766)
+        self.assertEqual(gui.research_port(0), 0)
+
     def test_research_endpoint(self):
         import json
         # GET only reports; nothing is started

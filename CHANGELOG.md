@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.39 — 2026-12-09
+
+- `klean gui` prints the SSH tunnel command for opening the page from another computer. Research's
+  JupyterLab now runs on the page's port + 1 when free, so one command forwards both.
+
 ## 0.0.38 — 2026-12-07
 
 - `klean schedule status`: "last run" is the last run that did something (traded a day, or failed),
