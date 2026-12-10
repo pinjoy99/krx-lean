@@ -136,17 +136,22 @@ class GuiTest(unittest.TestCase):
     def test_tunnel_hint(self):
         # one SSH command forwards the page and Research (JupyterLab on the GUI's port + 1)
         from unittest import mock
-        with mock.patch.dict(os.environ, {"SSH_CONNECTION": "192.168.0.9 51000 192.168.0.23 22"}), \
-                mock.patch("getpass.getuser", return_value="pinjoy"):
-            hint = gui.tunnel_hint(8765, fixed=True)
-            self.assertIn("ssh -N -L 8765:127.0.0.1:8765 -L 8766:127.0.0.1:8766 pinjoy@192.168.0.23", hint)
-            self.assertNotIn("--port", hint)
-            self.assertIn("klean gui --port 40123", gui.tunnel_hint(40123, fixed=False))
-        with mock.patch.dict(os.environ, {"SSH_CONNECTION": "::1 51000 fe80::2 22"}):
-            self.assertIn("@[fe80::2]", gui.tunnel_hint(8765, fixed=True))
+        with mock.patch("getpass.getuser", return_value="pinjoy"):
+            self.assertEqual(gui.tunnel_hint(38479, "192.168.1.24"),
+                             "From another computer, start an SSH tunnel and open the URL above in your browser:\n"
+                             "  ssh -N -L 38479:127.0.0.1:38479 -L 38480:127.0.0.1:38480 pinjoy@192.168.1.24")
+            self.assertIn("pinjoy@[fe80::2]", gui.tunnel_hint(8765, "fe80::2"))
+
+    def test_host_address(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"SSH_CONNECTION": "192.168.1.9 51000 192.168.1.24 22"}):
+            self.assertEqual(gui.host_address(), "192.168.1.24")      # the address the SSH session came in on
         env = {k: v for k, v in os.environ.items() if k != "SSH_CONNECTION"}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch("socket.gethostname", return_value="mate"):
-            self.assertIn("@mate", gui.tunnel_hint(8765, fixed=True))
+        with mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch("socket.socket.connect", side_effect=OSError("no network")), \
+                    mock.patch("socket.gethostname", return_value="mate"):
+                self.assertEqual(gui.host_address(), "mate")
+            self.assertTrue(gui.host_address())                          # this machine's address or name
 
     def test_research_port_prefers_gui_port_plus_one(self):
         import socket

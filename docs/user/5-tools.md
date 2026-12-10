@@ -190,19 +190,20 @@ Under WSL2 the page opens in your Windows browser (with `wslu` installed), or op
 URL yourself.
 
 **From another computer.** Use an SSH tunnel; `klean gui` prints the command to run on the other
-computer, for example:
+computer:
 
 ```text
-klean gui for /home/pinjoy/krx-demo
-  http://127.0.0.1:8765/?token=…
-From another computer: run this there, then open the URL above in its browser:
-  ssh -N -L 8765:127.0.0.1:8765 -L 8766:127.0.0.1:8766 pinjoy@192.168.0.23
+klean gui for /home/pinjoy/krx-demo on 192.168.1.24
+  http://127.0.0.1:38479/?token=…
+From another computer, start an SSH tunnel and open the URL above in your browser:
+  ssh -N -L 38479:127.0.0.1:38479 -L 38480:127.0.0.1:38480 pinjoy@192.168.1.24
+(Ctrl+C to stop)
 ```
 
 It forwards two ports: the page's and Research's (JupyterLab runs on the page's port + 1 when
 that's free; if it isn't, klean prints the extra `-L` to add when Research starts). The address is
-the one your SSH session came in on, else the computer's name. Without `--port` the port changes
-at each start, so use a fixed one (`klean gui --port 8765 --no-browser`) to keep the command the same. Stop it with Ctrl+C or by closing its terminal (JupyterLab stops with it).
+the one your SSH session came in on, else this computer's network address, else its name. Without
+`--port` the port changes at each start; `klean gui --port 8765 --no-browser` keeps it fixed. Stop it with Ctrl+C or by closing its terminal (JupyterLab stops with it).
 *Delete*
 removes a run's folder for good, after asking; only runs in a project's `backtests/` folder can
 be renamed or deleted, and never one that is still running. To edit a strategy, open its

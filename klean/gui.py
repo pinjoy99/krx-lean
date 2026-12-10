@@ -776,26 +776,33 @@ def research_port(gui_port: int) -> int:
     return gui_port + 1 if 0 < gui_port < 65535 else 0
 
 
-def ssh_host() -> str:
-    """The address another computer reaches this one at: the one this SSH session came in on,
-    else the host name."""
+def host_address() -> str:
+    """The address another computer reaches this one at: the one this SSH session came in on, else
+    the address of the network interface with the default route, else the host name."""
     conn = os.environ.get("SSH_CONNECTION", "").split()     # client_ip client_port server_ip server_port
-    host = conn[2] if len(conn) == 4 else socket.gethostname()
-    return f"[{host}]" if ":" in host else host
+    if len(conn) == 4:
+        return conn[2]
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))          # UDP: picks the route, sends nothing
+            ip = s.getsockname()[0]
+        if not ip.startswith(("127.", "0.")):
+            return ip
+    except OSError:                              # no network
+        pass
+    return socket.gethostname()
 
 
-def tunnel_hint(gui_port: int, fixed: bool) -> str:
+def tunnel_hint(gui_port: int, host: str) -> str:
     """The SSH command for opening the page from another computer (klean listens on 127.0.0.1 only)."""
     jp = research_port(gui_port)
     try:
         user = getpass.getuser() + "@"
     except Exception:            # no user name in the environment or the password database
         user = ""
-    cmd = f"ssh -N -L {gui_port}:127.0.0.1:{gui_port} -L {jp}:127.0.0.1:{jp} {user}{ssh_host()}"
-    lines = ["From another computer: run this there, then open the URL above in its browser:", f"  {cmd}"]
-    if not fixed:
-        lines.append(f"  (the port changes at each start; `klean gui --port {gui_port}` keeps it)")
-    return "\n".join(lines)
+    host = f"[{host}]" if ":" in host else host
+    return ("From another computer, start an SSH tunnel and open the URL above in your browser:\n"
+            f"  ssh -N -L {gui_port}:127.0.0.1:{gui_port} -L {jp}:127.0.0.1:{jp} {user}{host}")
 
 
 def serve(ws: Workspace, port: int = 0, open_browser: bool = True, token: str | None = None) -> None:
@@ -803,7 +810,8 @@ def serve(ws: Workspace, port: int = 0, open_browser: bool = True, token: str | 
     jobs = Jobs()
     server = LocalServer(("127.0.0.1", port), make_handler(ws, token, jobs))
     url = f"http://127.0.0.1:{server.server_address[1]}/?token={token}"
-    print(f"klean gui for {ws.root}\n  {url}\n{tunnel_hint(server.server_address[1], fixed=bool(port))}\n"
+    host = host_address()
+    print(f"klean gui for {ws.root} on {host}\n  {url}\n{tunnel_hint(server.server_address[1], host)}\n"
           "(Ctrl+C to stop)", flush=True)
     if open_browser:
         threading.Timer(0.5, lambda: open_page(url)).start()

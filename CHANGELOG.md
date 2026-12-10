@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.40 — 2026-12-10
+
+- `klean gui`'s start-up message names the computer's address ("… on 192.168.1.24") and words the
+  SSH tunnel line more plainly. Without an SSH session the address is the computer's network
+  address instead of its name.
+
 ## 0.0.39 — 2026-12-09
 
 - `klean gui` prints the SSH tunnel command for opening the page from another computer. Research's
