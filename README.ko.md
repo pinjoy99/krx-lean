@@ -21,7 +21,7 @@
   백테스트, 최적화, 리서치 노트북, 일 단위 모의투자를 지원합니다. 실제 돈으로 하는 매매(실거래), KONEX, NXT, 분 단위
   데이터는 다루지 않습니다.
 - **연구와 모의투자 전용:** krx-lean은 실제 돈으로 주문하지 않습니다. 라이브 배포는 klean의 자체 모의 브로커나,
-  선택하면 한국투자증권(KIS) **모의투자** 계좌에서만 거래하며, klean은 실전투자 서버에 접속하지 않습니다. 투자 권유나
+  선택하면 한국투자증권(KIS)이나 키움증권 **모의투자** 계좌에서만 거래하며, klean은 실전투자 서버에 접속하지 않습니다. 투자 권유나
   투자 조언이 아닙니다.
 - **플랫폼:** Linux(Ubuntu 24.04 / 22.04에서 테스트)와 WSL2를 통한 Windows. Apple Silicon macOS는 자동 종단 간 검사를 통과했습니다(실험적: 사람이 직접 따라 해 보지는
   않았습니다. [설치 안내](docs/user/1-install.md#macos) 참조).
@@ -37,7 +37,7 @@ klean report Top20
 klean gui
 klean research Top20
 klean live deploy Top20                            # 다음 거래일부터 모의투자 (실제 돈 아님)
-                                                   # (--broker kis-paper: 한국투자증권 모의투자 계좌)
+                                                   # (--broker kis-paper / kiwoom-paper: 한국투자증권 / 키움증권 모의투자 계좌)
 ```
 
 실제 데이터: [KRX Open API](https://openapi.krx.co.kr/)(시세)와 [공공데이터포털](https://www.data.go.kr/)(배당)의

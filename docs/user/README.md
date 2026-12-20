@@ -24,5 +24,5 @@ Paths used throughout (change them if you like):
 | `~/krx-data` | downloaded and built KRX data |
 | `~/krx-workspace` | your workspace: projects, their results and notebooks |
 | `~/krx-demo` | a separate workspace for the [synthetic demo data](demo.md) (optional) |
-| `~/.config/krx-lean.env` | your API keys (KRX, data.go.kr, optionally KIS-PAPER); readable only by you |
-| `~/.klean/` | klean's own files: the Python 3.11 environment, KIS-PAPER login tokens |
+| `~/.config/krx-lean.env` | your API keys (KRX, data.go.kr, optionally KIS-PAPER, KIWOOM-PAPER); readable only by you |
+| `~/.klean/` | klean's own files: the Python 3.11 environment, broker login tokens |

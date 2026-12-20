@@ -28,9 +28,15 @@ async function drawDashboard(project) {
   drawLeft();
 }
 
+// the brokers whose 모의투자 (paper) accounts klean trades, by the deployment's "broker"
+const BROKERS = {
+  "kis-paper": {label: "KIS-PAPER", who: "Korea Investment", keys: "KIS_PAPER_*"},
+  "kis": {label: "KIS-PAPER", who: "Korea Investment", keys: "KIS_PAPER_*"},
+  "kiwoom-paper": {label: "KIWOOM-PAPER", who: "Kiwoom", keys: "KIWOOM_PAPER_*"},
+};
+
 function brokerBadge(d) {
-  return d.broker === "kis-paper" || d.broker === "kis" ? '<span class="badge paper">KIS-PAPER</span>'
-    : '<span class="badge paper">paper</span>';
+  return `<span class="badge paper">${BROKERS[d.broker]?.label || "paper"}</span>`;
 }
 
 // "2026-11-30T08:30:00+09:00" -> "Mon 2026-11-30 08:30 KST (Sun 18:30 here)"
@@ -60,11 +66,12 @@ function drawLeft() {
         orders fill at the next trading day's open with KRX fees, tax and slippage. No broker, no real money.</p>
       <label class="field">Broker
         <select id="lvbroker"><option value="paper">klean's paper broker (fills at the next open, from the KRX data)</option>
-          <option value="kis-paper" ${p.kis.configured ? "" : "disabled"}>KIS-PAPER: a Korea Investment 모의투자 (paper) account${p.kis.configured ? "" : " (set KIS_* in ~/.config/krx-lean.env)"}</option>
+          ${["kis-paper", "kiwoom-paper"].map(b => { const on = p.brokers?.[b]?.configured ?? (b === "kis-paper" && p.kis.configured);
+            return `<option value="${b}" ${on ? "" : "disabled"}>${BROKERS[b].label}: a ${BROKERS[b].who} 모의투자 (paper) account${on ? "" : ` (set ${BROKERS[b].keys} in ~/.config/krx-lean.env)`}</option>`; }).join("")}
         </select></label>
-      <p class="muted small2" id="lvkisnote" style="display:none">KIS-PAPER: the 모의투자 account and its cash come from KIS; orders go out at the
-        pre-open auction (08:30–08:59 KST) of each trading day, from the next one, using that day's prices from KIS.
-        Schedule <code>klean live run</code> in that window.</p>
+      <p class="muted small2" id="lvkisnote" style="display:none"><span id="lvkislabel"></span>: the 모의투자 account and its cash come from
+        the broker; orders go out at the pre-open auction (08:30–08:59 KST) of each trading day, from the next one, using that
+        day's prices from the broker. Schedule <code>klean live run</code> in that window.</p>
       <label class="field">Parameters from
         <select id="lvrun"><option value="">the code's defaults</option>
           ${p.runs.map(r => `<option value="${esc(r.ref)}">${esc(r.name)}${Object.keys(r.parameters).length ? " · " + esc(Object.entries(r.parameters).map(([k, v]) => k + "=" + v).join(", ")) : ""}</option>`).join("")}
@@ -87,8 +94,9 @@ function drawLeft() {
     </div>`;
   const $ = id => document.getElementById(id);
   $("lvbroker").onchange = () => {
-    const k = $("lvbroker").value === "kis-paper";
+    const k = $("lvbroker").value in BROKERS;
     $("lvkisnote").style.display = k ? "block" : "none";
+    $("lvkislabel").textContent = BROKERS[$("lvbroker").value]?.label || "";
     $("lvcash").closest("label").style.display = k ? "none" : "";
     $("lvstart").closest("label").style.display = k ? "none" : "";
   };
@@ -160,7 +168,7 @@ async function drawRight(id) {
         <span class="spacer" style="flex:1"></span>
         ${d.status === "running" ? `<button class="secondary" id="lvrunbtn">${d.pending_days.length ? `Trade ${d.pending_days.length} new day(s)` : "Check for new days"}</button>
           <button class="secondary" id="lvstop">Stop</button>` : ""}</div>
-      <p class="muted">${d.broker === "kis-paper" || d.broker === "kis" ? "KIS-PAPER (Korea Investment 모의투자) · orders at the pre-open auction (08:30–08:59 KST) · " : "Paper broker · "}trading from <b>${esc(d.first_session)}</b> with ${params}${d.source_run ? ` (from ${esc(d.source_run)})` : ""}.
+      <p class="muted">${BROKERS[d.broker] ? `${BROKERS[d.broker].label} (${BROKERS[d.broker].who} 모의투자) · orders at the pre-open auction (08:30–08:59 KST) · ` : "Paper broker · "}trading from <b>${esc(d.first_session)}</b> with ${params}${d.source_run ? ` (from ${esc(d.source_run)})` : ""}.
         Code frozen ${esc(d.created_utc.slice(0, 10))}, starting cash ${won(d.start_cash)}.
         ${d.state === "waiting for data" ? `Waiting for the first trading day's data: <code>klean update data</code> runs it.` : ""}
         ${d.next_pre_open ? `Next pre-open run: <b>${esc(kst(d.next_pre_open))}</b>.` : ""}</p>

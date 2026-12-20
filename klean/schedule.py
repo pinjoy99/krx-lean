@@ -3,7 +3,7 @@
 - **data**: `klean update data` once a day, after KRX has published the previous trading day
   (21:30 KST); it also runs the deployments on klean's paper broker.
 - **kis**: `klean live run` in KRX's pre-open auction (08:35 KST, Monday to Friday; KRX holidays
-  skip themselves): KIS-PAPER deployments trade only then.
+  skip themselves): broker deployments (KIS-PAPER, KIWOOM-PAPER) trade only then.
 
 The times are written in the computer's local time zone. Where it has daylight saving time, the
 pre-open job gets both local hours (one of them lands outside the window and skips itself). Lines
@@ -29,7 +29,7 @@ MARK = "# klean-schedule:"
 JOBS = {
     # job: (KST time, KST weekdays (Mon=0) or None for every day, what it runs, what it's for)
     "data": (dt.time(21, 30), None, "update data", "the day's KRX data, then paper-broker deployments"),
-    "kis": (dt.time(8, 35), (0, 1, 2, 3, 4), "live run", "KIS-PAPER deployments, in KRX's pre-open auction"),
+    "kis": (dt.time(8, 35), (0, 1, 2, 3, 4), "live run", "KIS-PAPER and KIWOOM-PAPER deployments, in KRX's pre-open auction"),
 }
 # hand-made lines that already do a job
 HAND_MADE = {"data": ("klean update data", "klean update all", "krx-update"),
@@ -141,7 +141,7 @@ def scheduled(ws: Workspace, job: str, text: str | None = None) -> bool:
 
 
 def kis_hint(ws: Workspace) -> str:
-    """After a KIS-PAPER deploy: "" if a pre-open `klean live run` is scheduled, else what to do
+    """After a KIS-PAPER or KIWOOM-PAPER deploy: "" if a pre-open `klean live run` is scheduled, else what to do
     (without one, the deployment never trades: no other run happens in the pre-open window)."""
     try:
         if scheduled(ws, "kis"):

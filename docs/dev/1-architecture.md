@@ -7,7 +7,8 @@ aikstockdata ─┤        verify → reports/ (cross-checks only)     └─▶
 Yahoo daily ──┘                                  ▲
                       klean: workspace, projects, runs, optimize, report, research notebooks, GUI,
                              live paper trading: LEAN live mode + klean's plugin ─▶ paper ledger
-                                                                                 └▶ KIS 모의투자 (KIS-PAPER)
+                                                                                 ├▶ KIS 모의투자 (KIS-PAPER)
+                                                                                 └▶ Kiwoom 모의투자 (KIWOOM-PAPER)
 ```
 
 Three parts, connected only through files:
@@ -60,9 +61,9 @@ docs/user/, docs/dev/
 - **C# and Python models are equivalent.** Every change is made in both and checked with a
   parity run (identical to the won).
 - **Local only.** No cloud services, no Docker, no QuantConnect account; LEAN's own programs
-  (`Launcher`, `Report`, the research `start.py`) do the work. The one optional outside service
-  is a KIS 모의투자 account, for the KIS-PAPER broker.
-- **Paper only.** Live deployments trade on klean's paper ledger or a KIS 모의투자 account.
+  (`Launcher`, `Report`, the research `start.py`) do the work. The optional outside services
+  are a KIS or a Kiwoom 모의투자 account, for the KIS-PAPER and KIWOOM-PAPER brokers.
+- **Paper only.** Live deployments trade on klean's paper ledger or a KIS or Kiwoom 모의투자 account.
   klean has no real-money brokerage and no address of a real-trading server; a unit test
   (`tests/klean/test_klean_kis.py`) fails if one appears in klean's code.
 - **Scope:** KOSPI, ETF and KOSDAQ (optional: it needs its own KRX approvals), daily;

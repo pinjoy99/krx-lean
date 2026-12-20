@@ -86,13 +86,16 @@ prints and `console.txt` in the run folder (`klean logs PROJECT --console`).
 | `KIS EGW…` / `KIS OPSQ…` / other `KIS` codes | KIS's own message follows the code; check the keys with `klean live kis-check`. They must be the **모의투자** account's keys (real-account keys don't work on the 모의투자 server) |
 | `… (KIS-PAPER): orders go out during the pre-open auction …: skipped` | not an error: the run was outside 08:30–08:59 KST or not on a trading day. `--now` runs anyway (orders then fill at once) |
 | `… already trades this KIS account` | one 모의투자 account serves one strategy: stop the other deployment, or use another account |
-| `a KIS-PAPER deployment can't be backdated` | leave out `--start`; backdated tests run on klean's own paper broker |
+| `a KIS-PAPER / KIWOOM-PAPER deployment can't be backdated` | leave out `--start`; backdated tests run on klean's own paper broker |
+| `KIWOOM_PAPER_APP_KEY, … not set` | put the Kiwoom 모의투자 keys in `~/.config/krx-lean.env` ([5. Tools](5-tools.md#kiwoom-paper-a-kiwoom-모의투자-paper-account)) |
+| `Kiwoom 8020` / `Kiwoom 8030` / other `Kiwoom` codes | Kiwoom's own message follows the code; check the keys with `klean live kiwoom-check`. They must be the **모의투자** keys, and your IP address must be registered for them at openapi.kiwoom.com |
+| `Kiwoom: HTTP 400 …, not an API answer` | Kiwoom's web firewall refused the request before its API saw it; tell us the command and klean's version |
 | `… skipped, already being run by pid …` | not an error: another klean process (a schedule, `klean update data`, the GUI) is trading this deployment's new days right now; it does the work |
 | `… stops after the day being processed now` | *Stop* came while a run was busy: it stops when the current trading day is done |
 | `waiting for pid … (another package install)` / `(building the live plugin)` / `(the data)` | another klean process is installing packages, building the plugin or using the data: this one goes on when it's done |
 | `warning: file locks don't work in …` | the workspace is on a drive without file locks (possibly `/mnt/c` under WSL), so klean can't keep its processes apart there: move it into your Linux home folder (`~`) |
 | `… (in /other/workspace) already trades this KIS account` / `… trades this account now: not run` | a deployment in another klean workspace trades this 모의투자 account: stop one of them |
-| `waiting for the pre-open run` (KIS-PAPER) | normal until the next pre-open auction (08:30–08:59 KST) on a trading day; `klean live status` shows when that is in your time |
-| `missed N pre-open runs` (KIS-PAPER) | no `klean live run` ran during the pre-open auction on those days, so nothing was traded. Schedule it: `klean schedule install`, then `klean schedule status`. It trades again from the next pre-open (missed days can't be traded afterwards) |
+| `waiting for the pre-open run` (KIS-PAPER, KIWOOM-PAPER) | normal until the next pre-open auction (08:30–08:59 KST) on a trading day; `klean live status` shows when that is in your time |
+| `missed N pre-open runs` (KIS-PAPER, KIWOOM-PAPER) | no `klean live run` ran during the pre-open auction on those days, so nothing was traded. Schedule it: `klean schedule install`, then `klean schedule status`. It trades again from the next pre-open (missed days can't be traded afterwards) |
 | `klean schedule status`: `cron: NOT RUNNING` | `sudo service cron start` (WSL: also keep WSL running, or use Windows Task Scheduler: [6. Daily update](6-daily-update.md#wsl2-windows-task-scheduler-recommended)) |
 | `no crontab command` | `sudo apt install -y cron`, or schedule the jobs another way |

@@ -147,7 +147,7 @@ def next_pre_open(ws: Workspace, now_kst: dt.datetime) -> dt.datetime:
 
 
 def missed_pre_opens(ws: Workspace, record: dict, last_session: str, now_kst: dt.datetime) -> list[str]:
-    """KIS-PAPER: the trading days whose pre-open auction has passed since the deployment was made
+    """KIS-PAPER, KIWOOM-PAPER: the trading days whose pre-open auction has passed since the deployment was made
     without a run (each would have traded the previous trading day's session)."""
     try:
         created = dt.datetime.fromisoformat(record["created_utc"].replace("Z", "+00:00")).astimezone(now_kst.tzinfo)
@@ -172,12 +172,45 @@ def live_dir(project: Path) -> Path:
     return project / "live"
 
 
-BROKERS = ("paper", "kis-paper")
+BROKERS = ("paper", "kis-paper", "kiwoom-paper")
+# the brokers whose 모의투자 (paper) accounts klean trades: (label, broker's name, LEAN brokerage,
+# the plugin's client, the record's account key)
+BROKER_INFO = {
+    "kis-paper": ("KIS-PAPER", "KIS", "KisPaperBrokerage", "kis", "kis_account"),
+    "kiwoom-paper": ("KIWOOM-PAPER", "Kiwoom", "KiwoomPaperBrokerage", "kiwoom", "kiwoom_account"),
+}
 
 
-def is_kis(record: dict) -> bool:
-    """A KIS-PAPER deployment (named "kis" in earlier versions)."""
-    return record.get("broker") in ("kis-paper", "kis")
+def broker_of(record: dict) -> str:
+    """paper, kis-paper (named "kis" in earlier versions) or kiwoom-paper."""
+    b = record.get("broker") or "paper"
+    return "kis-paper" if b == "kis" else b
+
+
+def is_broker(record: dict) -> bool:
+    """A deployment on a broker's 모의투자 account (KIS-PAPER, KIWOOM-PAPER): it trades only in
+    KRX's pre-open auction."""
+    return broker_of(record) in BROKER_INFO
+
+
+def label_of(broker: str) -> str:
+    return BROKER_INFO[broker][0] if broker in BROKER_INFO else "paper"
+
+
+def account_of(record: dict) -> str:
+    info = BROKER_INFO.get(broker_of(record))
+    return record.get(info[4], "") if info else ""
+
+
+def broker_client(broker: str):
+    """The broker's API client (checks its keys)."""
+    if broker == "kis-paper":
+        from klean import kis
+        return kis.Kis()
+    if broker == "kiwoom-paper":
+        from klean import kiwoom
+        return kiwoom.Kiwoom()
+    raise KleanError(f"unknown broker {broker!r} ({', '.join(BROKERS)})")
 
 
 def deployments(project: Path) -> list[Path]:
@@ -206,10 +239,11 @@ def find(project: Path, dep_id: str) -> Path:
     return dep
 
 
-# ---------------------------------------------------------------- KIS accounts: one strategy each
+# ---------------------------------------------------------------- broker accounts: one strategy each
 
 def kis_claims_path() -> Path:
-    """Which deployment trades each KIS 모의투자 account, for every klean workspace of this user."""
+    """Which deployment trades each broker 모의투자 account (KIS and Kiwoom), for every klean
+    workspace of this user (named for KIS, the first broker)."""
     return Path.home() / ".klean" / "kis-accounts.json"
 
 
@@ -266,17 +300,17 @@ class _Claims:
 def kis_claims():
     from klean import locks
     path = kis_claims_path()
-    with locks.hold(path.with_suffix(".lock"), "KIS-PAPER account claims"):
+    with locks.hold(path.with_suffix(".lock"), "broker account claims"):
         yield _Claims(path)
 
 
 def _workspace_holder(ws: Workspace, account: str) -> str | None:
-    """A running KIS deployment of this workspace on ``account`` that has no claim yet (made by
+    """A running broker deployment of this workspace on ``account`` that has no claim yet (made by
     klean before 0.0.26)."""
     for project in projects.list_projects(ws):
         for dep in deployments(project):
             o = load(dep)
-            if is_kis(o) and o["status"] == "running" and o.get("kis_account") == account:
+            if is_broker(o) and o["status"] == "running" and account_of(o) == account:
                 return f"{project.name}/{dep.name}"
     return None
 
@@ -301,28 +335,29 @@ def deploy(ws: Workspace, project: Path, name: str = "", parameters: dict[str, s
     first = start or (dt.date.fromisoformat(last) + dt.timedelta(days=1)).isoformat()
     account_id = ""
     claims = contextlib.nullcontext()
-    if broker == "kis-paper":
+    external = broker in BROKER_INFO
+    if external:
         from klean import kis
         if start:
-            raise KleanError("a KIS-PAPER deployment can't be backdated: it trades from the next pre-open auction")
-        client = kis.Kis()
+            raise KleanError(f"a {label_of(broker)} deployment can't be backdated: it trades from the next pre-open auction")
+        client = broker_client(broker)
         account_id = client.account_id()
         claims = kis_claims()
     elif broker != "paper":
-        raise KleanError(f"unknown broker {broker!r} (paper, kis-paper)")
-    with claims as book:                 # KIS-PAPER: check and claim the account in one locked step
-        if broker == "kis-paper":
+        raise KleanError(f"unknown broker {broker!r} ({', '.join(BROKERS)})")
+    with claims as book:                 # a broker account: check and claim it in one locked step
+        if external:
             holder = book.holder(account_id) or _workspace_holder(ws, account_id)
             if holder is not None:
                 raise KleanError(
-                    f"{holder} already trades this KIS account: a strategy sees the whole account (cash and every "
-                    "holding) as its own, so two can't share one. Stop it first, or use another account")
+                    f"{holder} already trades this {BROKER_INFO[broker][1]} account: a strategy sees the whole account "
+                    "(cash and every holding) as its own, so two can't share one. Stop it first, or use another account")
             account = client.balance()               # also checks the credentials
             cash = account["total"] or account["cash"]
             first = previous_trading_day(ws, kis.now_kst().date() + dt.timedelta(days=1))
         dep = _create(ws, project, language, name, parameters, cash, commission_rate, first, days, last,
                       source_run, broker, account_id)
-        if broker == "kis-paper":
+        if external:
             book.claim(account_id, dep)
     return dep
 
@@ -352,7 +387,7 @@ def _create(ws: Workspace, project: Path, language: str, name: str, parameters, 
                    "first_session": first, "backdated": first <= last, "data_last_date_at_start": last,
                    "created_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                    "synthetic_demo_data": results.is_demo_data(ws), "broker": broker,
-                   **({"kis_account": account_id} if broker == "kis-paper" else {}),
+                   **({BROKER_INFO[broker][4]: account_id} if broker in BROKER_INFO else {}),
                    "status": "running", "runs": []})
     except BaseException:
         shutil.rmtree(dep, ignore_errors=True)
@@ -362,10 +397,11 @@ def _create(ws: Workspace, project: Path, language: str, name: str, parameters, 
 
 def pending_sessions(ws: Workspace, dep: Path) -> list[str]:
     """Trading days the deployment hasn't processed yet, in order. Paper: every day in the data.
-    KIS-PAPER: the previous trading day (prices from KIS), once; a broker can't trade past days."""
+    KIS-PAPER, KIWOOM-PAPER: the previous trading day (prices from the broker), once; a broker
+    can't trade past days."""
     record, book = load(dep), ledger(dep)
     done = book.get("last_session") or ""
-    if is_kis(record):
+    if is_broker(record):
         from klean import kis
         day = previous_trading_day(ws, kis.now_kst().date())
         return [day] if day > done and day >= record["first_session"] else []
@@ -386,8 +422,8 @@ def run_session(ws: Workspace, dep: Path, session: str, timeout: float = 900, lo
     shutil.copy2(dep / LEDGER, backup)
     config = write_run_config(ws, out, {
         **ws.lean_config, **LIVE_CONFIG,
-        **({"live-mode-brokerage": "KisPaperBrokerage", "krx-kis-prices": True, "krx-kis-any-time": now}
-           if is_kis(record) else {}),
+        **({"live-mode-brokerage": BROKER_INFO[broker_of(record)][2], "krx-broker": BROKER_INFO[broker_of(record)][3],
+            "krx-broker-any-time": now} if is_broker(record) else {}),
         "krx-ledger": str(dep / LEDGER), "krx-session-date": session,
         "live-cash-balance": "", "live-holdings": "[]",
         "algorithm-id": f"klean-{record['project']}-{dep.name}",
@@ -443,23 +479,23 @@ def live_lock(dep: Path) -> Path:
 
 def run(ws: Workspace, dep: Path, log=print, max_sessions: int = 0, now: bool = False) -> list[dict]:
     """Process every trading day the deployment hasn't seen yet, oldest first; stops at the
-    first failure (the next run retries it). A KIS deployment runs only during KRX's pre-open
+    first failure (the next run retries it). A broker deployment (KIS-PAPER, KIWOOM-PAPER) runs only during KRX's pre-open
     auction (08:30-08:59 KST) on a trading day, unless ``now`` (testing a 모의투자 account during
     market hours: market orders then fill at once).
 
     One run at a time per deployment, whoever starts it (cron, `klean update data`, the GUI): a
     second one is skipped (the first does the work), and the days to process are worked out
-    while holding the lock, so no day is processed twice and no KIS-PAPER order is sent twice."""
+    while holding the lock, so no day is processed twice and no broker order is sent twice."""
     from klean import locks
     record = load(dep)
     if record["status"] != "running":
         return []
     label = f"{record['project']}/{dep.name}"
-    if is_kis(record):
+    if is_broker(record):
         from klean import kis
         t = kis.now_kst()
         if not now and not (kis.in_pre_open(t) and is_trading_day(ws, t.date())):
-            log(f"klean: live {label} (KIS-PAPER): orders go out during the pre-open auction, "
+            log(f"klean: live {label} ({label_of(broker_of(record))}): orders go out during the pre-open auction, "
                 f"08:30-08:59 KST on trading days; it's {t:%a %H:%M} KST: skipped")
             return []
     try:
@@ -475,14 +511,14 @@ def _run_locked(ws: Workspace, dep: Path, label: str, log, max_sessions: int, no
     record = load(dep)                                  # again: it may have changed while we waited
     if _apply_stop_request(dep, log) or record["status"] != "running":
         return []
-    if is_kis(record):
-        from klean import kis
-        kis.Kis()                    # checks the KIS-PAPER keys (and says to rename keys from earlier versions)
-        account = record.get("kis_account", "")
+    if is_broker(record):
+        broker_client(broker_of(record))    # checks the keys (KIS: and says to rename keys from earlier versions)
+        account = account_of(record)
         with kis_claims() as book:
             other = book.holder(account, besides=dep)
             if other is not None:
-                log(f"klean: live {label} (KIS-PAPER): {other} trades this account now: not run. Stop one of them")
+                log(f"klean: live {label} ({label_of(broker_of(record))}): {other} trades this account now: not run. "
+                    "Stop one of them")
                 return []
             book.claim(account, dep)               # deployments from before 0.0.26 get their claim here
     ensure_plugin(ws, log)
@@ -512,7 +548,7 @@ def _apply_stop_request(dep: Path, log=print) -> bool:
 
 
 def run_all(ws: Workspace, log=print, now: bool = False) -> list[tuple[str, list[dict]]]:
-    """Every running deployment in the workspace (after a data update). KIS deployments outside
+    """Every running deployment in the workspace (after a data update). Broker deployments outside
     their pre-open window are skipped with a note."""
     out = []
     for project in projects.list_projects(ws):
@@ -540,7 +576,7 @@ def _stop(dep: Path) -> dict:
     if record["status"] != "stopped":
         record.update(status="stopped", stopped_utc=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         save(dep, record)
-    if is_kis(record):
+    if is_broker(record):
         with kis_claims() as book:
             book.release(dep)
     return record
@@ -551,7 +587,7 @@ def summary(ws: Workspace, dep: Path) -> dict:
     equity = book.get("equity", [])
     last_run = record["runs"][-1] if record["runs"] else None
     kis_info = {}
-    if is_kis(record) and record["status"] != "stopped":
+    if is_broker(record) and record["status"] != "stopped":
         from klean import kis
         now = kis.now_kst()
         missed = missed_pre_opens(ws, record, book.get("last_session", ""), now)
@@ -573,7 +609,7 @@ def summary(ws: Workspace, dep: Path) -> dict:
             "last_session": book.get("last_session", ""), "last_run": last_run,
             "equity": end, "net_profit": (end / start_cash - 1) * 100 if start_cash else 0.0,
             "start_cash": start_cash, "cash": book.get("cash"), "holdings": len(book.get("holdings", {})),
-            "open_orders": len(book.get("open_orders", [])), "broker": "kis-paper" if is_kis(record) else "paper",
+            "open_orders": len(book.get("open_orders", [])), "broker": broker_of(record),
             **kis_info}
 
 

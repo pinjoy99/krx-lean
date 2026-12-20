@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.41 — 2026-12-20
+
+- **KIWOOM-PAPER**: a second broker for real 모의투자 accounts, Kiwoom Securities, through its REST
+  API (`mockapi.kiwoom.com` only; klean never connects to Kiwoom's real-trading server).
+  `klean live deploy NAME --broker kiwoom-paper` works like KIS-PAPER: the account's cash and
+  holdings, orders in KRX's pre-open auction, the previous day's prices from Kiwoom, fills read on
+  the next run, one strategy per account, the same pre-open schedule. Keys `KIWOOM_PAPER_APP_KEY`
+  and `KIWOOM_PAPER_SECRET_KEY` in `~/.config/krx-lean.env` (no account number: the key says which).
+- `klean live kiwoom-check` checks the keys (token, account, cash, prices, today's orders);
+  `--order` also sends one 모의투자 order that can't fill, reads it back and cancels it.
+- Requests to Kiwoom send a browser-like User-Agent: Kiwoom's web firewall refuses Python's default
+  one with an HTML "400 Bad Request".
+- The GUI's Live page offers KIWOOM-PAPER when its keys are set; `klean live status`, the pre-open
+  notes and warnings name the broker.
+- Inside: one brokerage for both brokers in the LEAN plugin (`BrokerPaperBrokerage`, with a KIS and a
+  Kiwoom client); the run config says `krx-broker` instead of `krx-kis-prices`.
+
 ## 0.0.40 — 2026-12-10
 
 - `klean gui`'s start-up message names the computer's address ("… on 192.168.1.24") and words the

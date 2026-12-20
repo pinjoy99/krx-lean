@@ -38,6 +38,10 @@ status, `compare`; planned `check-models` (run the `CHECK` cases in both languag
 - KIS-PAPER: check against KIS's real 모의투자 server (built from KIS's official sample code and
   tested against `tests/fake_kis.py`; `klean live kis-check` is the first real test). Unfilled
   day orders: optionally re-send them the next day.
+- KIWOOM-PAPER: check against Kiwoom's real 모의투자 server. Token, account, cash and daily prices
+  were checked by hand on 2026-12-20; orders, cancels and the order list (`kt00007`) are built from
+  Kiwoom's REST API documentation and tested against `tests/fake_kiwoom.py`:
+  `klean live kiwoom-check --order` is their first real test.
 - klean's paper broker: splits and dividends on holdings; the ±30% daily price limits.
 - Real-money trading stays out of scope.
 
@@ -47,8 +51,8 @@ status, `compare`; planned `check-models` (run the `CHECK` cases in both languag
   called supported. Intel Macs untested.
 - CI: done for Ubuntu (unit suites, LEAN build, end-to-end on the demo data). Next: a scheduled
   job trying the newest LEAN commit; a release workflow creating tags.
-- Live paper trading: in scope since 0.0.17 (LEAN live mode, klean's paper broker) and 0.0.21 (KIS-PAPER),
-  paper only.
+- Live paper trading: in scope since 0.0.17 (LEAN live mode, klean's paper broker) 0.0.21 (KIS-PAPER) and
+  0.0.41 (KIWOOM-PAPER), paper only.
 - KOSDAQ: in scope since 0.0.9; to do: `verify` on a full real download, and the pre-2023 tick
   table from a primary source. KONEX (code paths exist; needs approval and verification); NXT (no
   source yet); minute data (needs a source with the full session).

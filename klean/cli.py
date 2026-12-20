@@ -32,8 +32,9 @@ Live paper trading (LEAN live mode on daily KRX data, klean's paper broker; no r
     klean live status [NAME]                            deployments: days, equity, profit
     klean live stop NAME ID                             stop one (its account stays)
     klean live deploy NAME --broker kis-paper           KIS-PAPER: a Korea Investment 모의투자 account
-    klean live kis-check                                check the KIS-PAPER keys in ~/.config/krx-lean.env
-    klean schedule install | status | remove           the daily jobs in your crontab: data update, KIS-PAPER pre-open
+    klean live deploy NAME --broker kiwoom-paper        KIWOOM-PAPER: a Kiwoom 모의투자 account
+    klean live kis-check | kiwoom-check [--order]       check the broker keys in ~/.config/krx-lean.env
+    klean schedule install | status | remove           the daily jobs in your crontab: data update, broker pre-open
 
 Other
     klean gui [--port N] [--no-browser]                 local web page: projects, runs, charts, compare
@@ -288,12 +289,13 @@ def kis_scheduled(ws) -> bool | None:
 
 
 def kis_note(name: str, sm: dict, scheduled: bool | None = None) -> str:
-    """The line under `klean live status` for a KIS-PAPER deployment: its next pre-open run, and
-    what to do if pre-open runs were missed."""
+    """The line under `klean live status` for a broker deployment (KIS-PAPER, KIWOOM-PAPER): its
+    next pre-open run, and what to do if pre-open runs were missed."""
     import datetime as dt
+    from klean import live
     nxt = dt.datetime.fromisoformat(sm["next_pre_open"])
     local = nxt.astimezone()
-    text = (f"{name} (KIS-PAPER): next pre-open {nxt:%a %Y-%m-%d %H:%M} KST = {local:%a %H:%M} here; "
+    text = (f"{name} ({live.label_of(sm.get('broker', 'kis-paper'))}): next pre-open {nxt:%a %Y-%m-%d %H:%M} KST = {local:%a %H:%M} here; "
             "`klean live run` must run then (08:30-08:59 KST)")
     if sm.get("missed_pre_opens"):
         text += f"\n  missed: no run at the pre-open of {', '.join(sm['missed_pre_opens'])}. "
@@ -610,9 +612,11 @@ def cmd_live(args) -> int:
     from klean import live
     env_file = Path(getattr(args, "env_file", None) or "~/.config/krx-lean.env").expanduser()
     if env_file.is_file():
-        load_env_file(env_file)                     # KIS_* keys, as `update data` does for KRX_API_KEY
+        load_env_file(env_file)                     # broker keys, as `update data` does for KRX_API_KEY
     if args.live_cmd == "kis-check":
         return cmd_kis_check(args)
+    if args.live_cmd == "kiwoom-check":
+        return cmd_kiwoom_check(args)
     ws = Workspace.load(Path.cwd())
     if args.live_cmd == "deploy":
         project = ws.root / args.project
@@ -625,8 +629,10 @@ def cmd_live(args) -> int:
                           start=args.start or "", source_run=args.from_run or "", models_as_is=args.models_as_is,
                           broker=args.broker)
         record = live.load(dep)
-        if live.is_kis(record):
-            print(f"live KIS-PAPER deployment {project.name}/{dep.name}: Korea Investment 모의투자 (paper) account "
+        if live.is_broker(record):
+            label, who = live.BROKER_INFO[live.broker_of(record)][:2]
+            who = {"KIS": "Korea Investment", "Kiwoom": "Kiwoom"}[who]
+            print(f"live {label} deployment {project.name}/{dep.name}: {who} 모의투자 (paper) account "
                   f"worth ₩{record['cash']:,.0f}; "
                   "it trades at the pre-open auction (08:30-08:59 KST) of each trading day, from the next one"
                   + (f", parameters {record['parameters']}" if record["parameters"] else ""))
@@ -698,6 +704,58 @@ def cmd_kis_check(args) -> int:
     print(f"  now {t:%Y-%m-%d %H:%M} KST; orders go out at the pre-open auction, 08:30-08:59 KST"
           + (" (open now)" if kis.in_pre_open(t) else ""))
     print("KIS-PAPER OK")
+    return 0
+
+
+def cmd_kiwoom_check(args) -> int:
+    """Check the KIWOOM-PAPER credentials: a token, the 모의투자 account, one day's prices, the
+    order list; with --order, one order that can't fill, read back and canceled."""
+    import datetime as dt
+    from klean import kiwoom
+    k = kiwoom.Kiwoom()
+    number = k.account_number()
+    shown = f"{number[:2]}******{number[-2:]}" if len(number) >= 6 else "(Kiwoom didn't say which)"
+    print(f"KIWOOM-PAPER (Kiwoom 모의투자) at {k.base}, account {shown}")
+    b = k.balance()
+    print(f"  account: cash (D+2) ₩{b['cash']:,.0f}, total ₩{b['total']:,.0f}, {len(b['holdings'])} holdings")
+    for h in b["holdings"][:10]:
+        print(f"    {h['code']} {h['name']}: {h['quantity']:,.0f} @ ₩{h['average_price']:,.0f} (now ₩{h['price']:,.0f})")
+    day = kiwoom.now_kst().date() - dt.timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= dt.timedelta(days=1)
+    bar = k.daily_bar(args.code, day.isoformat())
+    print(f"  prices of {args.code} on {day}: " + (f"open ₩{bar['open']:,.0f}, close ₩{bar['close']:,.0f}, "
+                                                    f"volume {bar['volume']:,.0f}" if bar else "none (holiday?)"))
+    today = kiwoom.now_kst().date().isoformat()
+    print(f"  orders today: {len(k.orders(today))}")
+    t = kiwoom.now_kst()
+    print(f"  now {t:%Y-%m-%d %H:%M} KST; orders go out at the pre-open auction, 08:30-08:59 KST"
+          + (" (open now)" if kiwoom.in_pre_open(t) else ""))
+    if args.order:
+        if not bar:
+            raise KleanError(f"--order: no recent price of {args.code} to set the order's price from")
+        limit = kiwoom.tick_below(bar["close"] * 0.75)      # inside the -30% daily limit: valid, but won't fill
+        print(f"  test order: buy 1 {args.code} at ₩{limit:,.0f} (25% under the last close: it won't fill)")
+        order_no = k.order(args.code, 1, limit)
+        print(f"    sent: order {order_no}")
+        import time
+        time.sleep(1)
+        rows = [r for r in k.orders(today) if str(r.get("ord_no", "")).lstrip("0") == order_no.lstrip("0")]
+        if rows:
+            r = rows[0]
+            print(f"    listed: {r.get('stk_cd')} {r.get('io_tp_nm')} qty {kiwoom.number(r.get('ord_qty')):,.0f}, "
+                  f"filled {kiwoom.number(r.get('cntr_qty')):,.0f}, left {kiwoom.number(r.get('ord_remnq')):,.0f}")
+            print(f"    fields: {', '.join(sorted(r))}")
+        else:
+            print("    NOT LISTED: Kiwoom's order list (kt00007) doesn't show it; klean couldn't read its fill. "
+                  "Please report this")
+        k.cancel(order_no, args.code)
+        time.sleep(1)
+        canceled = [r for r in k.orders(today) if "취소" in str(r.get("mdfy_cncl", ""))
+                    and str(r.get("ori_ord", "")).lstrip("0") == order_no.lstrip("0")]
+        print("    canceled: " + ("yes, listed as a cancel of it" if canceled else
+                                  "sent, but no cancel row points at it (ori_ord): please report this"))
+    print("KIWOOM-PAPER OK")
     return 0
 
 
@@ -1003,9 +1061,10 @@ def main(argv: list[str] | None = None) -> int:
     l.add_argument("--commission-rate", type=float, default=0.00015, help="broker commission per side (default: 0.00015)")
     l.add_argument("--start", metavar="YYYY-MM-DD", help="first trading day (default: the one after the latest data); "
                    "an earlier day makes a BACKDATED deployment")
-    l.add_argument("--broker", choices=["paper", "kis-paper"], default="paper",
+    l.add_argument("--broker", choices=["paper", "kis-paper", "kiwoom-paper"], default="paper",
                    help="paper: klean's paper broker (default); kis-paper: a Korea Investment 모의투자 (paper) "
-                        "account (KIS_* in ~/.config/krx-lean.env); klean never trades real money")
+                        "account (KIS_PAPER_* in ~/.config/krx-lean.env); kiwoom-paper: a Kiwoom 모의투자 account "
+                        "(KIWOOM_PAPER_*); klean never trades real money")
     l.add_argument("--models-as-is", action="store_true",
                    help="deploy even if the project's krx_models copy isn't krx-lean's current one (edited on purpose)")
     l.set_defaults(func=cmd_live)
@@ -1013,10 +1072,16 @@ def main(argv: list[str] | None = None) -> int:
     l.add_argument("project", nargs="?")
     l.add_argument("id", nargs="?")
     l.add_argument("--now", action="store_true",
-                   help="KIS-PAPER: run outside the pre-open auction (market orders then fill at once)")
+                   help="KIS-PAPER, KIWOOM-PAPER: run outside the pre-open auction (market orders then fill at once)")
     l.set_defaults(func=cmd_live)
     l = lsub.add_parser("kis-check", help="check the KIS-PAPER (모의투자) credentials: token, account, one day's prices")
     l.add_argument("--code", default="005930", help="stock for the price check (default: 005930)")
+    l.set_defaults(func=cmd_live)
+    l = lsub.add_parser("kiwoom-check", help="check the KIWOOM-PAPER (모의투자) credentials: token, account, prices, orders")
+    l.add_argument("--code", default="005930", help="stock for the price check (default: 005930)")
+    l.add_argument("--order", action="store_true",
+                   help="also send one 모의투자 order that can't fill (1 share, 25%% under the last close), read it "
+                        "back and cancel it: checks klean reads Kiwoom's orders right (during Kiwoom's 모의투자 hours)")
     l.set_defaults(func=cmd_live)
     l = lsub.add_parser("status", help="deployments: state, days, equity, profit")
     l.add_argument("project", nargs="?")
@@ -1026,11 +1091,11 @@ def main(argv: list[str] | None = None) -> int:
     l.add_argument("id")
     l.set_defaults(func=cmd_live)
 
-    s = sub.add_parser("schedule", help="the daily jobs in your crontab: data update, KIS-PAPER pre-open run (install | status | remove)")
+    s = sub.add_parser("schedule", help="the daily jobs in your crontab: data update, broker pre-open run (install | status | remove)")
     ssub = s.add_subparsers(dest="schedule_cmd", required=True, metavar="<action>")
     x = ssub.add_parser("install", help="add the jobs not scheduled yet, in your time zone (keeps lines you wrote)")
     x.add_argument("--no-data", action="store_true", help="leave out the daily data update")
-    x.add_argument("--no-kis", action="store_true", help="leave out the KIS-PAPER pre-open run")
+    x.add_argument("--no-kis", action="store_true", help="leave out the pre-open run (KIS-PAPER, KIWOOM-PAPER)")
     x.set_defaults(func=cmd_schedule)
     ssub.add_parser("status", help="what's scheduled, next and last runs, whether cron runs").set_defaults(func=cmd_schedule)
     ssub.add_parser("remove", help="remove klean's lines for this workspace").set_defaults(func=cmd_schedule)

@@ -30,9 +30,10 @@ namespace QuantConnect.Krx
         [JsonPropertyName("placed_session")] public string PlacedSession { get; set; }   // the data day it was placed on
         [JsonPropertyName("placed_utc")] public string PlacedUtc { get; set; }
         [JsonPropertyName("tag")] public string Tag { get; set; }
-        [JsonPropertyName("kis_order_no")] public string KisOrderNo { get; set; }      // KIS deployments
-        [JsonPropertyName("kis_branch_no")] public string KisBranchNo { get; set; }
-        [JsonPropertyName("sent_date")] public string SentDate { get; set; }           // yyyyMMdd (KST) it went to KIS
+        // KIS-PAPER and KIWOOM-PAPER deployments (named kis_* since KIS-PAPER came first)
+        [JsonPropertyName("kis_order_no")] public string KisOrderNo { get; set; }      // the broker's order number
+        [JsonPropertyName("kis_branch_no")] public string KisBranchNo { get; set; }    // KIS only
+        [JsonPropertyName("sent_date")] public string SentDate { get; set; }           // yyyyMMdd (KST) it went to the broker
     }
 
     public class LedgerFill

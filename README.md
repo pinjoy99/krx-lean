@@ -23,8 +23,8 @@ data.go.kr  ──┴─▶ krx-lean (download → build) ──▶ LEAN (built 
 ```
 
 **Research and paper trading only.** krx-lean places no real-money orders: live deployments
-trade on klean's own paper broker or, optionally, a Korea Investment (KIS) **모의투자** (paper
-trading) account; klean never connects to a real-money trading server. Nothing here is
+trade on klean's own paper broker or, optionally, a Korea Investment (KIS) or Kiwoom
+**모의투자** (paper trading) account; klean never connects to a real-money trading server. Nothing here is
 investment advice.
 
 **Scope (0.0.x):** KOSPI stocks, ETFs and (needs its own KRX service approvals) KOSDAQ
@@ -62,7 +62,7 @@ klean gui
 klean research Top20                           # Jupyter notebook with LEAN's QuantBook
 klean update all                               # later: new krx-lean, LEAN if needed, new KRX days
 klean live deploy Top20                        # paper trading from the next trading day (no real money)
-                                               # (--broker kis-paper: a Korea Investment 모의투자 account)
+                                               # (--broker kis-paper / kiwoom-paper: a KIS / Kiwoom 모의투자 account)
 ```
 
 Most commands read `klean <verb> <noun>` (`klean install lean`, `klean update data`, `klean status all`);
@@ -76,8 +76,8 @@ Most commands read `klean <verb> <noun>` (`klean install lean`, `klean update da
   strategies (installed for you by `klean install python` via [uv](https://docs.astral.sh/uv/)).
 - Free API keys: [KRX Open API](https://openapi.krx.co.kr/) (prices) and
   [data.go.kr](https://www.data.go.kr/) (dividends). See [2. Keys and data](docs/user/2-data.md).
-- Optional, for the KIS-PAPER broker: Open API keys of a Korea Investment 모의투자 account
-  ([5. Tools](docs/user/5-tools.md#kis-paper-a-korea-investment-모의투자-paper-account)).
+- Optional, for the KIS-PAPER or KIWOOM-PAPER broker: API keys of a Korea Investment or a Kiwoom
+  모의투자 account ([5. Tools](docs/user/5-tools.md#kis-paper-a-korea-investment-모의투자-paper-account)).
 
 ## License and data
 

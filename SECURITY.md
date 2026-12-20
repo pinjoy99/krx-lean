@@ -13,14 +13,16 @@ send an order to a KIS real-trading server or a real-money account (klean is pap
 
 ## What to know when using krx-lean
 
-- **API keys** (KRX Open API, data.go.kr, and the optional KIS 모의투자 keys `KIS_PAPER_…`) are
+- **API keys** (KRX Open API, data.go.kr, and the optional 모의투자 keys `KIS_PAPER_…` and
+  `KIWOOM_PAPER_…`) are
   read from environment variables or `~/.config/krx-lean.env`. Keep that file readable only by
   you (`chmod 600`); never commit keys or paste them into issues. If a key was exposed, reissue
   it on the provider's site.
-- **KIS-PAPER login tokens** are cached in `~/.klean/kis-token-paper-*.json` (readable only by
-  you; valid about a day). Delete them if the machine is shared.
-- **Paper only.** klean connects only to KIS's 모의투자 server and has no real-money mode. Use
-  the 모의투자 account's keys; don't put a real account's keys in the file.
+- **KIS-PAPER and KIWOOM-PAPER login tokens** are cached in `~/.klean/kis-token-paper-*.json` and
+  `~/.klean/kiwoom-token-paper-*.json` (readable only by you; valid about a day). Delete them if
+  the machine is shared.
+- **Paper only.** klean connects only to KIS's and Kiwoom's 모의투자 servers and has no real-money
+  mode. Use the 모의투자 account's keys; don't put a real account's keys in the file.
 - **`klean gui` and `klean research`** listen on 127.0.0.1 only and require a random token that
   is part of the URL they print. Anyone with that URL and access to your machine can use them,
   so don't share it, and stop them (Ctrl+C) when you're done.

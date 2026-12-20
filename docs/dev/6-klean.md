@@ -15,8 +15,10 @@ also runs under `lean backtest`.
 | `params.py` | the parameters a strategy reads, for the GUI's forms: Python through `ast` (`get_parameter` / `GetParameter` calls with a literal name; defaults resolved through literals, `str()` / `int()` / `float()` and module or class constants; `int(...)` / `float(...)` around the call sets the kind), C# through patterns (literal or constant/field defaults, `//` comments skipped), `set_period` / `SetPeriod` as `start_date` / `end_date`; the KRX models file is left out; the strategy file first, each name once |
 | `report.py` | LEAN's Report |
 | `research.py` | Jupyter with LEAN's QuantBook; one JupyterLab layout per project |
-| `kis.py`, `plugin/KisClient.cs`, `plugin/KisPaperBrokerage.cs` | KIS-PAPER: the Korea Investment (KIS) 모의투자 Open API only (`openapivts…:29443`; no real-trading server; keys `KIS_PAPER_APP_KEY`, `KIS_PAPER_APP_SECRET`, `KIS_PAPER_ACCOUNT`): tokens (cached, shared by Python and C#), balance, cash orders (VTTC0012U buy, VTTC0011U sell), cancel (VTTC0013U), daily fills (VTTC0081R), daily prices (FHKST03010100); `KisPaperBrokerage` sends orders in the pre-open auction, reads fills on the next run; the data queue asks KIS for day bars the KRX files don't have (`krx-kis-prices`). `tests/fake_kis.py` simulates the API for tests |
-| `schedule.py` | `klean schedule install / status / remove`: the data update (21:30 KST daily) and the KIS-PAPER pre-open run (08:35 KST, Mon–Fri) as crontab lines in the local time zone (`local_slots`: both DST hours; Sunday = 0), each ending `# klean-schedule:<job>:<workspace>`; lines it didn't write are kept, a job scheduled by hand (`klean update data`, `krx-update`, `klean live run`, `klean-kis-paper`) is left alone; the crontab is saved to `~/.klean/crontab.*.bak` before a change; logs in `.klean/logs/schedule-<job>.log`; `kis_hint` for the deploy-time warning |
+| `kis.py`, `plugin/KisClient.cs`, `plugin/BrokerPaperBrokerage.cs` | KIS-PAPER: the Korea Investment (KIS) 모의투자 Open API only (`openapivts…:29443`; no real-trading server; keys `KIS_PAPER_APP_KEY`, `KIS_PAPER_APP_SECRET`, `KIS_PAPER_ACCOUNT`): tokens (cached, shared by Python and C#), balance, cash orders (VTTC0012U buy, VTTC0011U sell), cancel (VTTC0013U), daily fills (VTTC0081R), daily prices (FHKST03010100); `KisPaperBrokerage` sends orders in the pre-open auction, reads fills on the next run; the data queue asks KIS for day bars the KRX files don't have (`krx-broker: kis`). `tests/fake_kis.py` simulates the API for tests |
+| `kiwoom.py`, `plugin/KiwoomClient.cs` | KIWOOM-PAPER: Kiwoom's REST API, 모의투자 only (`mockapi.kiwoom.com`; no real-trading server; keys `KIWOOM_PAPER_APP_KEY`, `KIWOOM_PAPER_SECRET_KEY`, no account number). Every call a POST with an `api-id` header, paging with `cont-yn` / `next-key`; a browser-like User-Agent (Kiwoom's web firewall refuses Python's default with an HTML 400); numbers are zero-padded text, prices signed by the day's direction, codes sometimes `A`-prefixed. Token (`/oauth2/token`, 24 h, cached and shared by Python and C#), account (`ka00001`), D+2 cash (`kt00001` `d2_entra`), holdings (`kt00018`), orders (`kt10000` buy, `kt10001` sell; `trde_tp` 3 market, 0 limit; KRX), cancel (`kt10003`, `cncl_qty` 0 = all), a day's orders and fills (`kt00007`, one call per day; a cancel is its own row with `mdfy_cncl` 취소 and `ori_ord`), daily prices (`ka10081`, `upd_stkpc_tp` 0 = raw). `klean live kiwoom-check --order` sends one order that can't fill, reads it back and cancels it. `tests/fake_kiwoom.py` simulates the API (and the firewall) for tests |
+| `plugin/BrokerPaperBrokerage.cs`, `plugin/KrxBroker.cs` | the brokerage both brokers share (`KisPaperBrokerage`, `KiwoomPaperBrokerage` differ only in their `IKrxBroker` client); config `krx-broker` (`kis` / `kiwoom`) picks the client for the account and for prices, `krx-broker-any-time` allows orders outside the pre-open |
+| `schedule.py` | `klean schedule install / status / remove`: the data update (21:30 KST daily) and the broker pre-open run (KIS-PAPER, KIWOOM-PAPER; 08:35 KST, Mon–Fri) as crontab lines in the local time zone (`local_slots`: both DST hours; Sunday = 0), each ending `# klean-schedule:<job>:<workspace>`; lines it didn't write are kept, a job scheduled by hand (`klean update data`, `krx-update`, `klean live run`, `klean-kis-paper`) is left alone; the crontab is saved to `~/.klean/crontab.*.bak` before a change; logs in `.klean/logs/schedule-<job>.log`; `kis_hint` for the deploy-time warning |
 | `live.py`, `plugin/` | live paper trading: deployments (`<project>/live/<id>/`: frozen `code/`, `ledger.json`, `runs/<day>/`), one LEAN live-mode process per trading day with klean's plugin (`QuantConnect.Krx.dll`, built into the LEAN build by `ensure_plugin`): `KrxDailyDataQueue` serves the session day's bars, `KrxPaperBrokerage` fills the previous day's orders at the open before LEAN reads the account, records new orders, and stops the run when it's quiet; `KRX_SESSION_DATE` tells the universe reader which day's file to read |
 | `gui.py`, `static/` | local web page: `index.html` (shell), `app.css`, `js/main.js` (router), `js/pages/*.js` (one module per dashboard: workspace, research, backtest, live; the backtest dashboard's right column draws `run.js`, `optimization.js` or `compare.js`), `js/chart.js` (uPlot charts), `js/util.js`; `vendor/uplot/` (MIT, copied in; no CDN, no npm build) |
 
@@ -124,26 +126,27 @@ trying chart labels as symbols).
 
 ## Live paper trading
 
-KIS-PAPER status (`summary`): `next_pre_open` (08:30 KST of the next trading day whose window
+KIS-PAPER and KIWOOM-PAPER (the broker deployments, `live.BROKER_INFO`) work the same way
+below; status (`summary`): `next_pre_open` (08:30 KST of the next trading day whose window
 hasn't ended), `missed_pre_opens` (trading days whose window ended after the deployment was made
 with no run for the session it would have traded, and nothing later traded), states "waiting for
 the pre-open run" and "missed N pre-open runs"; the Live page also shows `schedule.kis_hint`.
 
-Paper only: klean has two brokerages, both paper, and no real-money one (see the guard test in
-`tests/klean/test_klean_kis.py`).
+Paper only: klean has three brokerages, all paper, and no real-money one (see the guard tests in
+`tests/klean/test_klean_kis.py` and `test_klean_kiwoom.py`).
 
 - **Deploy** (`live.deploy`): refuses a project whose models copy isn't current (live runs read
   the KRX universe through it; `--models-as-is` overrides); copies the code into `code/`; writes
   `ledger.json` (cash, `start_cash`, holdings, open orders, fills, daily equity, `broker`) and
-  `deployment.json` (parameters, first session, `backdated`, `broker`, for KIS-PAPER the masked
-  account id `kis_account`). KIS-PAPER: no backdating, one running deployment per account, the
+  `deployment.json` (parameters, first session, `backdated`, `broker`, for a broker deployment the masked
+  account id `kis_account` / `kiwoom_account`). Broker deployments: no backdating, one running deployment per account, the
   starting cash is the account's total.
 - **Sessions** (`pending_sessions`): paper, every trading day in the data after the ledger's
-  `last_session`, oldest first; KIS-PAPER, only the previous trading day by the Korean clock
+  `last_session`, oldest first; broker deployments, only the previous trading day by the Korean clock
   (`kis.now_kst`, fixed by `KLEAN_KIS_NOW` in tests), once.
 - **A session** (`run_session`): one LEAN live-mode process with the frozen code; the config
-  sets klean's `KrxDailyDataQueue` and `KrxPaperBrokerage` (or `KisPaperBrokerage` with
-  `krx-kis-prices`), `krx-ledger` and `krx-session-date`; `KRX_SESSION_DATE` in the environment
+  sets klean's `KrxDailyDataQueue` and `KrxPaperBrokerage` (or `KisPaperBrokerage` /
+  `KiwoomPaperBrokerage` with `krx-broker`), `krx-ledger` and `krx-session-date`; `KRX_SESSION_DATE` in the environment
   for the universe reader. The brokerage settles the previous day's orders before LEAN reads the
   account; `KrxSession.StopWhenDone` ends the run once the day's data is processed and the
   algorithm is quiet (5 s), or after 180 s without data.
@@ -151,11 +154,12 @@ Paper only: klean has two brokerages, both paper, and no real-money one (see the
   `last_session` is the day. Otherwise the ledger is restored from `ledger.json.before`, the
   error is recorded under `runs`, and the next run retries the day (`run` stops at the first
   failure, so days stay in order).
-- **KIS-PAPER timing** (`run`): only in the pre-open auction, 08:30–08:59:30 KST on a trading
-  day (`kis.in_pre_open`; `--now` / `krx-kis-any-time` override); the plugin checks the same
-  window before sending an order. Orders are day orders (`ORD_DVSN` 01 market, 00 limit); the
-  next session reads their fills (`inquire-daily-ccld`) before the algorithm starts.
-- `klean update data` calls `run_all` after installing the data; KIS-PAPER deployments skip
+- **Broker timing** (`run`): only in the pre-open auction, 08:30–08:59:30 KST on a trading
+  day (`kis.in_pre_open`; `--now` / `krx-broker-any-time` override); the plugin checks the same
+  window before sending an order. Orders are day orders (KIS `ORD_DVSN` 01 market, 00 limit; Kiwoom
+  `trde_tp` 3, 0); the next session reads their fills (KIS `inquire-daily-ccld`, Kiwoom `kt00007`)
+  before the algorithm starts.
+- `klean update data` calls `run_all` after installing the data; broker deployments skip
   themselves outside their window.
 
 ## Locks between klean processes
@@ -172,7 +176,7 @@ systems, possibly WSL's `/mnt/c`, don't lock) and warns.
 | `<workspace>/.klean/locks/data.lock` | exclusive / shared | `install_data` (incl. demo) / each live trading day | the install waits for a day in progress; backtests don't take it (an optimization would hold updates for hours): files are replaced by rename, so a reader sees an old or a new file, never half of one |
 | `<python env>/.klean-pip.lock` | exclusive | pip for `requirements.txt`, JupyterLab, matplotlib | wait; `requirements.txt` is skipped when its hash was installed and site-packages' time hasn't changed since (`.klean-requirements.json`) |
 | `klean/plugin/.klean-plugin-build.lock` | exclusive | the plugin build (dotnet writes `klean/plugin/obj/`, shared by every workspace of this clone) | wait, then find it built; the DLL replaces the old one by rename (a LEAN process running keeps the file it loaded) |
-| `~/.klean/kis-accounts.lock` | exclusive | KIS-PAPER deploy: check and claim the account in `~/.klean/kis-accounts.json` in one step (all workspaces); `stop` releases it; a run claims it for a deployment from before 0.0.26 and refuses if another deployment holds it | wait |
+| `~/.klean/kis-accounts.lock` | exclusive | KIS-PAPER / KIWOOM-PAPER deploy: check and claim the account in `~/.klean/kis-accounts.json` in one step (all workspaces); `stop` releases it; a run claims it for a deployment from before 0.0.26 and refuses if another deployment holds it | wait |
 
 `tests/klean/test_klean_locks.py` races real processes for each.
 

@@ -32,7 +32,7 @@ Recent days that KRX hasn't published yet are retried on the next run. Rerun `ri
 ## Run it automatically
 
 The easy way: `klean schedule install` (in the workspace) adds the daily data update and, for
-KIS-PAPER deployments, the pre-open run to your crontab, at the right times for your time zone
+KIS-PAPER and KIWOOM-PAPER deployments, the pre-open run to your crontab, at the right times for your time zone
 (daylight saving included). It keeps lines you wrote yourself; `klean schedule status` shows
 what's scheduled, the next and last runs (logs in `.klean/logs/`) and whether cron is running;
 `klean schedule remove` takes klean's lines out again. Under WSL cron runs only while WSL is up:
@@ -56,8 +56,8 @@ klean live status
 
 When: KRX publishes a trading day's data the next day, by early afternoon in Korea. Run it
 once a day after that; days without new data do nothing, and missed days are caught up.
-Deployments on klean's paper broker trade the new days in the same run. **KIS-PAPER**
-deployments are skipped here: they trade at KRX's pre-open auction (08:30–08:59 KST) and need
+Deployments on klean's paper broker trade the new days in the same run. **KIS-PAPER** and
+**KIWOOM-PAPER** deployments are skipped here: they trade at KRX's pre-open auction (08:30–08:59 KST) and need
 their own schedule ([5. Tools](5-tools.md#kis-paper-a-korea-investment-모의투자-paper-account)).
 
 | You are in | Run at (local) | Gets |

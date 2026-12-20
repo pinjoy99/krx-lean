@@ -27,11 +27,17 @@ namespace QuantConnect.Krx
         public static DateTime LastActivityUtc => new(System.Threading.Interlocked.Read(ref _lastActivityTicks), DateTimeKind.Utc);
         public static void Touch() => System.Threading.Interlocked.Exchange(ref _lastActivityTicks, DateTime.UtcNow.Ticks);
 
-        /// <summary>Day bars the KRX files don't have yet come from KIS (config "krx-kis-prices").</summary>
-        public static bool KisPrices => Config.GetBool("krx-kis-prices", false);
-        private static readonly Lazy<KisClient> _kis = new(() => new KisClient());
-        public static KisClient Kis => _kis.Value;
-        public static readonly ConcurrentDictionary<string, string> PriceSource = new();   // code -> "krx" | "kis"
+        /// <summary>The broker of a KIS-PAPER or KIWOOM-PAPER run (config "krx-broker": "kis" or
+        /// "kiwoom"): its account, and the day bars the KRX files don't have yet.</summary>
+        public static string BrokerKey => Config.Get("krx-broker", Config.GetBool("krx-kis-prices", false) ? "kis" : "");
+        private static readonly Lazy<IKrxBroker> _broker = new(() => BrokerKey switch
+        {
+            "kis" => new KisClient(),
+            "kiwoom" => new KiwoomClient(),
+            var other => throw new InvalidOperationException($"krx-broker: unknown broker '{other}' (kis, kiwoom)"),
+        });
+        public static IKrxBroker Broker => _broker.Value;
+        public static readonly ConcurrentDictionary<string, string> PriceSource = new();   // code -> "krx" | "kis" | "kiwoom"
 
         /// <summary>Ends the run once the day's data was processed and nothing happened for a few
         /// seconds (config krx-quiet-seconds, default 5), or after krx-max-seconds (default 180).</summary>
@@ -76,16 +82,16 @@ namespace QuantConnect.Krx
             var day = KrxSession.Date;
             var bar = KrxDailyFiles.Read(KrxSession.DataFolder, config.Symbol.Value, day);
             KrxSession.PriceSource[config.Symbol.Value] = "krx";
-            if (bar == null && KrxSession.KisPrices)
+            if (bar == null && KrxSession.BrokerKey != "")
             {
                 try
                 {
-                    bar = KrxSession.Kis.GetDailyBar(config.Symbol.Value, day);
-                    KrxSession.PriceSource[config.Symbol.Value] = "kis";
+                    bar = KrxSession.Broker.GetDailyBar(config.Symbol.Value, day);
+                    KrxSession.PriceSource[config.Symbol.Value] = KrxSession.BrokerKey;
                 }
                 catch (Exception e)
                 {
-                    Log.Error($"KrxDailyDataQueue: KIS prices for {config.Symbol} on {day:yyyy-MM-dd}: {e.Message}");
+                    Log.Error($"KrxDailyDataQueue: {KrxSession.BrokerKey} prices for {config.Symbol} on {day:yyyy-MM-dd}: {e.Message}");
                 }
             }
             if (bar == null)

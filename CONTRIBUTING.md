@@ -13,7 +13,8 @@ Open an [issue](https://github.com/pinjoy99/krx-lean/issues/new/choose) and incl
 
 **Never paste API keys.** krx-lean hides keys in its own messages, but check anything you copy
 from a terminal or a log for `KRX_API_KEY`, `DATA_GO_KR_KEY`, `KIS_PAPER_APP_KEY`,
-`KIS_PAPER_APP_SECRET`, `KIS_PAPER_ACCOUNT` or `serviceKey=` values first.
+`KIS_PAPER_APP_SECRET`, `KIS_PAPER_ACCOUNT`, `KIWOOM_PAPER_APP_KEY`, `KIWOOM_PAPER_SECRET_KEY` or
+`serviceKey=` values first.
 Don't attach market data either: it can't be redistributed. If a problem needs data to
 reproduce, try it on the synthetic demo data (`klean install data --demo`) or name the stock
 code and date.
@@ -45,11 +46,12 @@ What reviewers look for:
   [docs/dev/4-krx-models.md](docs/dev/4-krx-models.md)), and `klean compare` printing
   `IDENTICAL` for the C# and Python runs.
 - **klean**: standard library only; nothing that needs Docker, an account or a cloud service
-  (the KIS-PAPER broker's 모의투자 account is the one optional exception).
-- **Live trading** (`klean/live.py`, `klean/kis.py`, `klean/plugin/`): paper only. Changes that
-  add a real-money brokerage, a KIS real-trading server or real-account order ids won't be
-  accepted (the guard test in `tests/klean/test_klean_kis.py` fails on them). KIS changes are
-  tested against `tests/fake_kis.py`, with the KIS sample code they follow named in the pull request.
+  (the KIS-PAPER and KIWOOM-PAPER brokers' 모의투자 accounts are the optional exception).
+- **Live trading** (`klean/live.py`, `klean/kis.py`, `klean/kiwoom.py`, `klean/plugin/`): paper only. Changes that
+  add a real-money brokerage, a KIS or Kiwoom real-trading server or real-account order ids won't be
+  accepted (the guard tests in `tests/klean/test_klean_kis.py` and `test_klean_kiwoom.py` fail on
+  them). KIS changes are tested against `tests/fake_kis.py`, with the KIS sample code they follow
+  named in the pull request; Kiwoom changes against `tests/fake_kiwoom.py`.
 - **Docs**: commands in the docs must run as written.
 
 More background: [docs/dev/](docs/dev/), especially

@@ -205,18 +205,20 @@ def api_live(ws: Workspace, q: dict) -> dict:
         days = live.trading_days(ws)
     except KleanError:
         days = []
-    from klean import kis
+    from klean import kis, kiwoom
+    brokers = {"kis-paper": {"configured": kis.configured() or _env_has("KIS_PAPER_APP_KEY")},
+               "kiwoom-paper": {"configured": kiwoom.configured() or _env_has("KIWOOM_PAPER_APP_KEY")}}
     return {"name": p.name, "language": lang, "data_last_date": days[-1] if days else "",
-            "kis": {"configured": kis.configured() or _env_has_kis()},
+            "kis": brokers["kis-paper"], "brokers": brokers,
             "deployments": [live.summary(ws, d) for d in reversed(live.deployments(p))],
             "runs": [{"ref": r["ref"], "name": r["name"], "parameters": r["parameters"]}
                      for r in (run_row(x) for x in reversed(results.runs(p))) if r["ok"]][:50]}
 
 
-def _env_has_kis() -> bool:
+def _env_has(name: str) -> bool:
     path = Path("~/.config/krx-lean.env").expanduser()
     try:
-        return path.is_file() and "KIS_PAPER_APP_KEY=" in path.read_text(encoding="utf-8")
+        return path.is_file() and f"{name}=" in path.read_text(encoding="utf-8")
     except OSError:
         return False
 
@@ -224,7 +226,7 @@ def _env_has_kis() -> bool:
 def api_live_deployment(ws: Workspace, q: dict) -> dict:
     dep = live.find(inside(ws, ws.root / q["project"][0]), q["id"][0])
     d = live.detail(ws, dep)
-    if d.get("broker") == "kis-paper" and d.get("status") == "running":
+    if d.get("broker") in live.BROKER_INFO and d.get("status") == "running":
         from klean import schedule
         d["schedule_warning"] = schedule.kis_hint(ws)        # no pre-open run scheduled: it never trades
     return d
@@ -439,7 +441,7 @@ class Jobs:
             except ValueError:
                 raise KleanError("cash must be a number of won") from None
             broker = str(body.get("broker") or "paper")
-            if broker == "kis-paper":
+            if broker in live.BROKER_INFO:
                 cli_env = Path("~/.config/krx-lean.env").expanduser()
                 if cli_env.is_file():
                     from klean.cli import load_env_file

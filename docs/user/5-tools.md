@@ -252,15 +252,15 @@ the account as it was and is retried on the next run.
   Not yet: splits and dividends on holdings, the ±30% daily price limits.
 - **One run at a time.** A scheduled `klean live run`, `klean update data` and the GUI can start
   at the same time: one of them processes the deployment's new days, the others skip it
-  ("skipped, already being run by pid …"), so no day is processed twice and no KIS-PAPER order
+  ("skipped, already being run by pid …"), so no day is processed twice and no broker order
   is sent twice. *Stop* during a run stops it after the day in progress. A data update waits
   for a trading day in progress to finish.
 - Files: `<project>/live/<id>/` with `deployment.json`, `code/` (the frozen code),
   `ledger.json` (cash, holdings, waiting orders, fills, daily equity) and `runs/<day>/` (LEAN's
   output for each day).
 - How it works: klean's LEAN plugin (`klean/plugin`, built into your LEAN build the first time)
-  is a daily data feed and a paper brokerage; KIS-PAPER (below) is a second brokerage in it, for
-  a Korea Investment 모의투자 account.
+  is a daily data feed and a paper brokerage; KIS-PAPER and KIWOOM-PAPER (below) are two more
+  brokerages in it, for a Korea Investment or a Kiwoom 모의투자 account.
 
 ### KIS-PAPER: a Korea Investment 모의투자 (paper) account
 
@@ -337,6 +337,35 @@ klean's own paper broker: broker `kis-paper`. klean only ever connects to KIS's 
   minute). klean never writes the keys anywhere else and never shows them.
 - klean and krx-lean are for research and paper trading. They place no real-money orders and
   are not investment advice.
+
+### KIWOOM-PAPER: a Kiwoom 모의투자 (paper) account
+
+The same, with a **Kiwoom Securities 모의투자 account**: broker `kiwoom-paper`, through Kiwoom's
+REST API. klean only ever connects to Kiwoom's 모의투자 server (`mockapi.kiwoom.com`); it has no
+real-money mode. Everything from step 3 of KIS-PAPER applies as it is (one strategy per account,
+the pre-open schedule — `klean schedule install` covers both brokers — fills read on the next run,
+no backdating, `--now`).
+
+1. Apply for 모의투자 in 영웅문 or on Kiwoom's website, then get REST API keys for it at
+   openapi.kiwoom.com and register your computer's IP address there (Kiwoom refuses calls from
+   addresses not on the key's list; `curl -s ifconfig.me` shows yours). Put the keys in
+   `~/.config/krx-lean.env` (`chmod 600`). No account number: the key identifies the account.
+
+   ```
+   KIWOOM_PAPER_APP_KEY=...
+   KIWOOM_PAPER_SECRET_KEY=...
+   ```
+
+2. Check them: `klean live kiwoom-check` (logs in, shows the account, one day's prices and today's
+   orders). During Kiwoom's 모의투자 trading hours, `klean live kiwoom-check --order` also sends one
+   order that can't fill (1 share, 25% under the last close), reads it back from Kiwoom's order
+   list and cancels it: it checks klean reads Kiwoom's orders the way it needs to read fills.
+3. Deploy: `klean live deploy Top20 --broker kiwoom-paper`, and schedule the pre-open run as for
+   KIS-PAPER.
+
+- Tokens are cached in `~/.klean/kiwoom-token-paper-*.json` (24 hours).
+- If your IP address changes (home internet) and Kiwoom starts refusing the keys, register the new
+  one at openapi.kiwoom.com.
 
 ## Other commands
 

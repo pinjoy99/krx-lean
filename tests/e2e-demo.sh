@@ -177,6 +177,43 @@ EOF2
 kill $FAKE_KIS; trap - EXIT
 unset KIS_PAPER_APP_KEY KIS_PAPER_APP_SECRET KIS_PAPER_ACCOUNT KIS_PAPER_BASE_URL
 
+step "KIWOOM-PAPER broker (simulated Kiwoom 모의투자 server): the same, through Kiwoom's REST API"
+KW_PORT=$(python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+python "$REPO/tests/fake_kiwoom.py" --port "$KW_PORT" --data "$WS/data" > fake-kiwoom.log 2>&1 &
+FAKE_KW=$!
+trap 'kill $FAKE_KW 2>/dev/null || true' EXIT
+for _ in $(seq 1 60); do curl -s "http://127.0.0.1:$KW_PORT/fake/state" >/dev/null && break; sleep 0.5; done
+curl -s "http://127.0.0.1:$KW_PORT/fake/state" >/dev/null || fail "the simulated Kiwoom server didn't start"
+export KIWOOM_PAPER_APP_KEY=e2e-key KIWOOM_PAPER_SECRET_KEY=e2e-secret KIWOOM_PAPER_BASE_URL="http://127.0.0.1:$KW_PORT"
+klean live kiwoom-check | grep -q "KIWOOM-PAPER OK" || fail "kiwoom-check"
+KLEAN_KIS_NOW=2026-10-01T20:00 klean live deploy HoldPy --broker kiwoom-paper --name kiwoom > kw-deploy.txt
+grep -q "KIWOOM-PAPER" kw-deploy.txt || fail "KIWOOM-PAPER deploy"
+KLEAN_KIS_NOW=2026-10-02T08:35 klean live run HoldPy >/dev/null     # trading day 10-01: prices from Kiwoom, orders sent
+curl -s -X POST -d '{"date": "2026-10-02"}' "http://127.0.0.1:$KW_PORT/fake/open" >/dev/null
+KLEAN_KIS_NOW=2026-10-06T08:35 klean live run HoldPy >/dev/null     # trading day 10-02: fills read back
+curl -s "http://127.0.0.1:$KW_PORT/fake/state" > fake-kiwoom-state.json
+python - <<'EOF2' || fail "the KIWOOM-PAPER broker"
+import glob, json
+state = json.load(open("fake-kiwoom-state.json"))
+orders = state["orders"]
+assert orders and all(o["tr_id"] == "kt10000" and o["body"]["trde_tp"] == "3" and o["body"]["ord_uv"] == ""
+                      and o["body"]["dmst_stex_tp"] == "KRX" for o in orders), orders
+filled = [o for o in orders if o["status"] == "filled"]
+assert filled, orders                                                     # bought at the open
+assert any(c["api_id"] == "ka10081" for c in state["calls"]), "no prices from Kiwoom"
+assert any(c["api_id"] == "kt00007" for c in state["calls"]), "the fills weren't read from Kiwoom"
+assert state["tokens"] == 1, state["tokens"]                              # one token, shared by Python and C#
+book = json.load(open(glob.glob("HoldPy/live/*_kiwoom/ledger.json")[0]))
+assert book["broker"] == "kiwoom-paper" and book["last_session"] == "2026-10-02", book["last_session"]
+fills = {f["symbol"]: f for f in book["fills"]}
+assert set(fills) == {o["code"] for o in filled} and all(f["session"] == "2026-10-02" for f in fills.values()), book["fills"]
+assert all(fills[o["code"]]["quantity"] == o["quantity"] and fills[o["code"]]["price"] == o["fill_price"] for o in filled)
+assert set(book["holdings"]) == set(fills), book["holdings"]              # the account, as Kiwoom reports it ("A" prefix gone)
+print("KIWOOM-PAPER:", len(filled), "orders sent at the pre-open, filled at the open and read back")
+EOF2
+kill $FAKE_KW; trap - EXIT
+unset KIWOOM_PAPER_APP_KEY KIWOOM_PAPER_SECRET_KEY KIWOOM_PAPER_BASE_URL
+
 step "optimize"
 klean optimize Cs --parameter holdings 10 20 10 --max-concurrent-backtests 2 --name e2e
 grep -q '"best": "00' Cs/optimizations/*_e2e/optimization.json || fail "the optimization has no best run"

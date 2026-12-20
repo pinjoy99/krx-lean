@@ -20,19 +20,13 @@ using QuantConnect.Logging;
 
 namespace QuantConnect.Krx
 {
-    public record KisHolding(string Code, decimal Quantity, decimal AveragePrice, decimal Price);
-    public record KisBalance(decimal Cash, decimal TotalValue, List<KisHolding> Holdings);
-    public record KisOrderResult(string OrderNo, string BranchNo, string Time);
-    public record KisExecution(string Date, string OrderNo, string Code, bool Buy, decimal OrderQuantity,
-        decimal FilledQuantity, decimal AveragePrice, decimal Remaining, bool Canceled, decimal Rejected);
-
     public class KisException : Exception
     {
         public string Code { get; }
         public KisException(string code, string message) : base($"KIS {code}: {message}") { Code = code; }
     }
 
-    public class KisClient : IDisposable
+    public class KisClient : IKrxBroker
     {
         public const string PaperUrl = "https://openapivts.koreainvestment.com:29443";   // 모의투자
 
@@ -41,6 +35,8 @@ namespace QuantConnect.Krx
         private readonly TimeSpan _gap;
         private DateTime _lastCall = DateTime.MinValue;
         private string _token;
+
+        public string Name => "KIS";
 
         public static bool Configured => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KIS_PAPER_APP_KEY"));
 
@@ -150,9 +146,9 @@ namespace QuantConnect.Krx
 
         // ------------------------------------------------------------------ account
 
-        public KisBalance Balance()
+        public BrokerBalance Balance()
         {
-            var holdings = new List<KisHolding>();
+            var holdings = new List<BrokerHolding>();
             JsonElement summary = default;
             string fk = "", nk = "", cont = "";
             for (var page = 0; page < 20; page++)
@@ -166,7 +162,7 @@ namespace QuantConnect.Krx
                 foreach (var h in root.GetProperty("output1").EnumerateArray())
                 {
                     var qty = D(h, "hldg_qty");
-                    if (qty != 0) holdings.Add(new KisHolding(S(h, "pdno"), qty, D(h, "pchs_avg_pric"), D(h, "prpr")));
+                    if (qty != 0) holdings.Add(new BrokerHolding(S(h, "pdno"), qty, D(h, "pchs_avg_pric"), D(h, "prpr")));
                 }
                 var o2 = root.GetProperty("output2");
                 summary = o2.ValueKind == JsonValueKind.Array ? o2[0] : o2;
@@ -178,13 +174,13 @@ namespace QuantConnect.Krx
             // cash available to buy: the deposit after T+2 settlement (D+2 예수금)
             var cash = D(summary, "prvs_rcdl_excc_amt");
             if (cash == 0) cash = D(summary, "dnca_tot_amt");
-            return new KisBalance(cash, D(summary, "tot_evlu_amt"), holdings);
+            return new BrokerBalance(cash, D(summary, "tot_evlu_amt"), holdings);
         }
 
         // ------------------------------------------------------------------ orders
 
         /// <summary>A cash order: market (price 0) or limit. Returns KIS's order number.</summary>
-        public KisOrderResult Order(string code, decimal quantity, decimal? limitPrice)
+        public BrokerOrderResult Order(string code, decimal quantity, decimal? limitPrice)
         {
             var buy = quantity > 0;
             var root = Call(HttpMethod.Post, "/uapi/domestic-stock/v1/trading/order-cash", buy ? "VTTC0012U" : "VTTC0011U", new()
@@ -196,10 +192,10 @@ namespace QuantConnect.Krx
                 ["EXCG_ID_DVSN_CD"] = "KRX", ["SLL_TYPE"] = buy ? "" : "01", ["CNDT_PRIC"] = "",
             });
             var o = root.GetProperty("output");
-            return new KisOrderResult(S(o, "ODNO"), S(o, "KRX_FWDG_ORD_ORGNO"), S(o, "ORD_TMD"));
+            return new BrokerOrderResult(S(o, "ODNO"), S(o, "KRX_FWDG_ORD_ORGNO"), S(o, "ORD_TMD"));
         }
 
-        public void Cancel(string orderNo, string branchNo)
+        public void Cancel(string orderNo, string branchNo, string code)
         {
             Call(HttpMethod.Post, "/uapi/domestic-stock/v1/trading/order-rvsecncl", "VTTC0013U", new()
             {
@@ -210,9 +206,9 @@ namespace QuantConnect.Krx
         }
 
         /// <summary>Orders and their fills between two dates (yyyyMMdd), within the last 3 months.</summary>
-        public List<KisExecution> Executions(string from, string to)
+        public List<BrokerExecution> Executions(string from, string to)
         {
-            var list = new List<KisExecution>();
+            var list = new List<BrokerExecution>();
             string fk = "", nk = "", cont = "";
             for (var page = 0; page < 50; page++)
             {
@@ -226,7 +222,7 @@ namespace QuantConnect.Krx
                 var rows = root.GetProperty("output1");
                 foreach (var e in rows.EnumerateArray())
                 {
-                    list.Add(new KisExecution(S(e, "ord_dt"), S(e, "odno"), S(e, "pdno"), S(e, "sll_buy_dvsn_cd") == "02",
+                    list.Add(new BrokerExecution(S(e, "ord_dt"), S(e, "odno"), S(e, "pdno"), S(e, "sll_buy_dvsn_cd") == "02",
                         D(e, "ord_qty"), D(e, "tot_ccld_qty"), D(e, "avg_prvs"), D(e, "rmn_qty"), S(e, "cncl_yn") == "Y", D(e, "rjct_qty")));
                 }
                 fk = S(root, "ctx_area_fk100").Trim();

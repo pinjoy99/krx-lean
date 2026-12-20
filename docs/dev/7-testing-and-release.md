@@ -23,7 +23,9 @@ of slippage (which must lower the end equity); a KOSDAQ strategy (its own tax an
 raises must exit 1 with `backtest FAILED`; `--timeout`; live paper trading through klean's LEAN plugin
 (buy-and-hold: the same fill as a backtest of the same days; the top-market-cap universe:
 identical fills and equity in C# and Python); the KIS-PAPER broker against `tests/fake_kis.py` (orders at the
-pre-open with the 모의투자 order ids, day T's prices from KIS, fills read back on the next run); a small optimization; a report; the
+pre-open with the 모의투자 order ids, day T's prices from KIS, fills read back on the next run) and
+the KIWOOM-PAPER broker against `tests/fake_kiwoom.py` (the same through Kiwoom's REST API, with its
+paging and number formats); a small optimization; a report; the
 research notebook run headless with both charts.
 
 Then the GUI in a real browser, on the workspace the script left (needs `pip install
@@ -101,7 +103,9 @@ same raw files and the same krx-lean commit give the same LEAN data, byte for by
    keys.
 5. Live paper trading: a paper deployment trades a day after `klean update data`; with a KIS
    모의투자 account, `klean live kis-check`, then a KIS-PAPER deployment's pre-open run and, the
-   next day, its fills read back. No real-money account or key is used.
+   next day, its fills read back; with a Kiwoom 모의투자 account, `klean live kiwoom-check --order`
+   during its trading hours, then the same for a KIWOOM-PAPER deployment. No real-money account
+   or key is used.
 6. Nothing that mustn't be published: `git ls-files` contains no data, keys, workspaces or
    third-party documents; run a secret scan.
 7. `CHANGELOG.md` entry; version in `pyproject.toml`, `krx_lean/__init__.py`, `klean/__init__.py`;
