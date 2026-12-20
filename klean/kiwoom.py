@@ -24,8 +24,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from klean.kis import KST, _parse_utc, in_pre_open, now_kst  # noqa: F401  (the same KRX clock)
+from klean import kis
+from klean.kis import KST, _parse_utc
 from klean.workspace import KleanError
+
+now_kst, in_pre_open = kis.now_kst, kis.in_pre_open     # the same KRX clock as KIS-PAPER
 
 PAPER_URL = "https://mockapi.kiwoom.com"            # Kiwoom 모의투자: the only server klean uses
 USER_AGENT = "Mozilla/5.0 (compatible; klean)"
