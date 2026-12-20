@@ -60,9 +60,15 @@ def code(value: str) -> str:
 
 
 def message_code(message: str) -> str:
-    """Kiwoom's message code: "...[8005:Token이 유효하지 않습니다]" -> "8005"."""
-    m = re.search(r"\[(\d+)\s*:", message or "")
+    """Kiwoom's message code: "...[8005:Token이 유효하지 않습니다]" -> "8005",
+    "[2000](RC4010:모의투자 영업일이 아닙니다.)" -> "RC4010"."""
+    m = re.search(r"[\[(]([A-Z]{0,3}\d{3,})\s*:", message or "")
     return m.group(1) if m else ""
+
+
+def trading_hours(t: dt.datetime) -> bool:
+    """Kiwoom 모의투자 takes orders on weekdays, 08:00-15:30 KST (KRX holidays aside)."""
+    return t.weekday() < 5 and dt.time(8, 0) <= t.time() < dt.time(15, 30)
 
 
 class Kiwoom:

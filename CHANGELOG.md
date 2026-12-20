@@ -16,6 +16,8 @@
   notes and warnings name the broker.
 - Inside: one brokerage for both brokers in the LEAN plugin (`BrokerPaperBrokerage`, with a KIS and a
   Kiwoom client); the run config says `krx-broker` instead of `krx-kis-prices`.
+- `kiwoom-check --order` sends its test order only on weekdays 08:00–15:30 KST (Kiwoom refuses
+  orders on other days with RC4010); Kiwoom's `(RC4010:…)` style of message code is read too.
 
 ## 0.0.40 — 2026-12-10
 

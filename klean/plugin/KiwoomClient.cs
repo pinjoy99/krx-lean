@@ -86,10 +86,11 @@ namespace QuantConnect.Krx
             }
         }
 
-        /// <summary>Kiwoom's message code: "...[8005:Token이 유효하지 않습니다]" -> "8005".</summary>
+        /// <summary>Kiwoom's message code: "...[8005:Token이 유효하지 않습니다]" -> "8005",
+        /// "[2000](RC4010:모의투자 영업일이 아닙니다.)" -> "RC4010".</summary>
         public static string MessageCode(string message)
         {
-            var m = Regex.Match(message ?? "", @"\[(\d+)\s*:");
+            var m = Regex.Match(message ?? "", @"[\[(]([A-Z]{0,3}\d{3,})\s*:");
             return m.Success ? m.Groups[1].Value : "";
         }
 

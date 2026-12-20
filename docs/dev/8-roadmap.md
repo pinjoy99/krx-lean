@@ -38,10 +38,11 @@ status, `compare`; planned `check-models` (run the `CHECK` cases in both languag
 - KIS-PAPER: check against KIS's real 모의투자 server (built from KIS's official sample code and
   tested against `tests/fake_kis.py`; `klean live kis-check` is the first real test). Unfilled
   day orders: optionally re-send them the next day.
-- KIWOOM-PAPER: check against Kiwoom's real 모의투자 server. Token, account, cash and daily prices
-  were checked by hand on 2026-12-20; orders, cancels and the order list (`kt00007`) are built from
-  Kiwoom's REST API documentation and tested against `tests/fake_kiwoom.py`:
-  `klean live kiwoom-check --order` is their first real test.
+- KIWOOM-PAPER: check against Kiwoom's real 모의투자 server. `klean live kiwoom-check` passed there
+  on 2026-12-20 (token, account `ka00001`, cash `kt00001`, holdings `kt00018`, prices `ka10081`,
+  the order list `kt00007`); orders and cancels (`kt10000`, `kt10003`) and reading a fill are built
+  from Kiwoom's REST API documentation and tested against `tests/fake_kiwoom.py`:
+  `klean live kiwoom-check --order` on a trading day is their first real test.
 - klean's paper broker: splits and dividends on holdings; the ±30% daily price limits.
 - Real-money trading stays out of scope.
 

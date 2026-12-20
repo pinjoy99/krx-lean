@@ -731,7 +731,10 @@ def cmd_kiwoom_check(args) -> int:
     t = kiwoom.now_kst()
     print(f"  now {t:%Y-%m-%d %H:%M} KST; orders go out at the pre-open auction, 08:30-08:59 KST"
           + (" (open now)" if kiwoom.in_pre_open(t) else ""))
-    if args.order:
+    if args.order and not kiwoom.trading_hours(t):
+        print(f"  test order: not sent: Kiwoom 모의투자 takes orders on weekdays 08:00-15:30 KST (it's {t:%a %H:%M} KST). "
+              "Run `klean live kiwoom-check --order` then")
+    elif args.order:
         if not bar:
             raise KleanError(f"--order: no recent price of {args.code} to set the order's price from")
         limit = kiwoom.tick_below(bar["close"] * 0.75)      # inside the -30% daily limit: valid, but won't fill

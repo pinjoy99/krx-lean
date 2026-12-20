@@ -63,6 +63,7 @@ class KiwoomTest(unittest.TestCase):
         self.assertEqual(kiwoom.code("A005930"), "005930")
         self.assertEqual(kiwoom.code("005930"), "005930")
         self.assertEqual(kiwoom.message_code("입력 값 오류입니다[8020:입력파라미터로 ...]"), "8020")
+        self.assertEqual(kiwoom.message_code("[2000](RC4010:모의투자 영업일이 아닙니다.)"), "RC4010")   # seen on 2026-12-20
         self.assertEqual(kiwoom.tick_below(133_349), 133_300)
         self.assertEqual(kiwoom.tick_below(1_999), 1_999)
         self.assertEqual(kiwoom.tick_below(612_345), 612_000)
@@ -136,6 +137,11 @@ class KiwoomTest(unittest.TestCase):
         self.assertIn("canceled: yes", text)
         self.assertIn("KIWOOM-PAPER OK", text)
         self.assertEqual([o["status"] for o in self.fake.orders], ["canceled"])
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"KLEAN_KIS_NOW": "2026-10-04T15:11"}), contextlib.redirect_stdout(out):
+            cli.cmd_kiwoom_check(SimpleNamespace(code="005930", order=True))                # a Sunday: no order sent
+        self.assertIn("test order: not sent", out.getvalue())
+        self.assertEqual(len(self.fake.orders), 1)
 
     def test_deploy_and_sessions(self):
         project = projects.create(self.ws, "P", "python", "buy-hold")
