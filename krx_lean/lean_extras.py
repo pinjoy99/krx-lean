@@ -5,8 +5,10 @@
   unscaled), for ``AddIndex("KOSPI200", Resolution.Daily, Market.KRX)`` / ``SetBenchmark``.
   LEAN already ships ``Index-krx-[*]`` market hours and symbol properties.
 * ``lean/equity/krx/universe/{yyyyMMdd}.zip`` — one file per trading day with every security
-  that traded: ``code,market,close,volume,value,market_cap,shares`` (raw KRW, as KRX reports
-  them), for a LEAN custom universe (e.g. top N by market cap). Only missing or outdated days are
+  that traded: ``code,market,close,volume,value,market_cap,shares,indices`` (raw KRW, as KRX
+  reports them), for a LEAN custom universe (e.g. top N by market cap, or the KOSPI 100 members).
+  ``indices`` lists the indices the stock belonged to that day (``kospi100;kospi200``), from
+  ``krx-lean krx-members``; empty without those downloads. Only missing or outdated days are
   rewritten.
 * ``lean/equity/krx/securities.csv`` — copy of ``securities.csv`` so LEAN-side models can look up
   each code's market (KOSPI / KOSDAQ / KONEX / ETF) for taxes and tick sizes.
@@ -14,7 +16,9 @@
 
 from __future__ import annotations
 
+import bisect
 import csv
+import datetime as dt
 import gzip
 import io
 import logging
@@ -23,11 +27,16 @@ import shutil
 import zipfile
 from pathlib import Path
 
+from krx_lean.krx_api import has_rows
+
 log = logging.getLogger(__name__)
 
 INDEX_TICKERS = {"KOSPI": "kospi", "KOSPI200": "kospi200", "KOSDAQ": "kosdaq",
                  "KOSDAQ150": "kosdaq150", "KRX300": "krx300"}
-UNIVERSE_COLUMNS = ["code", "market", "close", "volume", "value", "market_cap", "shares"]
+UNIVERSE_COLUMNS = ["code", "market", "close", "volume", "value", "market_cap", "shares", "indices"]
+# A day without its own members file uses the latest earlier one this many days back (members change
+# only at rebalances; the latest days may not be downloaded yet).
+MEMBERS_CARRY_DAYS = 10
 
 
 def _zip_one(path: Path, name: str, text: str) -> bool:
@@ -70,17 +79,44 @@ def _num(v: str) -> str:
     return "" if v in ("", "-") else v
 
 
+def _members_by_day(root: Path) -> dict[str, list[tuple[str, Path]]]:
+    """index ticker (kospi200) -> sorted [(date, raw members file)], non-empty files only."""
+    out: dict[str, list[tuple[str, Path]]] = {}
+    for path in (root / "raw" / "krx_members").glob("*/*/*.csv.gz"):
+        if has_rows(path):
+            out.setdefault(path.parent.parent.name.lower(), []).append((path.name[:8], path))
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def _members_on(days: list[tuple[str, Path]], date: str) -> Path | None:
+    """The members file for ``date``: its own, or the latest one up to MEMBERS_CARRY_DAYS before."""
+    i = bisect.bisect_right([d for d, _ in days], date) - 1
+    if i < 0:
+        return None
+    day, path = days[i]
+    gap = (dt.datetime.strptime(date, "%Y%m%d") - dt.datetime.strptime(day, "%Y%m%d")).days
+    return path if gap <= MEMBERS_CARRY_DAYS else None
+
+
 def build_universe(root: Path, lean_root: Path, market: str = "krx") -> int:
     """Write universe files for trading days whose raw files are newer than the output."""
     by_date: dict[str, list[Path]] = {}
     for path in (root / "raw" / "krx").glob("*/*/*.csv.gz"):
         by_date.setdefault(path.name[:8], []).append(path)
+    members = _members_by_day(root)
+    cache: dict[Path, set[str]] = {}
     out_dir = lean_root / "equity" / market / "universe"
     written = 0
     for date, paths in sorted(by_date.items()):
         out = out_dir / f"{date}.zip"
-        if out.exists() and out.stat().st_mtime >= max(p.stat().st_mtime for p in paths):
+        sources = {index: _members_on(days, date) for index, days in members.items()}
+        sources = {index: path for index, path in sources.items() if path}
+        if out.exists() and out.stat().st_mtime >= max(p.stat().st_mtime for p in [*paths, *sources.values()]):
             continue
+        for path in sources.values():
+            if path not in cache:
+                with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
+                    cache[path] = {r["ISU_SRT_CD"] for r in csv.DictReader(f)}
         rows = []
         for path in sorted(paths):
             board = path.parent.parent.name
@@ -89,8 +125,10 @@ def build_universe(root: Path, lean_root: Path, market: str = "krx") -> int:
                     close = _num(r.get("TDD_CLSPRC", ""))
                     if not close or close == "0":
                         continue
-                    rows.append([r["ISU_CD"], board, close, _num(r.get("ACC_TRDVOL", "")),
-                                 _num(r.get("ACC_TRDVAL", "")), _num(r.get("MKTCAP", "")), _num(r.get("LIST_SHRS", ""))])
+                    code = r["ISU_CD"]
+                    indices = ";".join(sorted(i for i, p in sources.items() if code in cache[p]))
+                    rows.append([code, board, close, _num(r.get("ACC_TRDVOL", "")), _num(r.get("ACC_TRDVAL", "")),
+                                 _num(r.get("MKTCAP", "")), _num(r.get("LIST_SHRS", "")), indices])
         if not rows:
             continue  # non-trading day
         buf = io.StringIO()

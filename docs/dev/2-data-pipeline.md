@@ -7,6 +7,7 @@
 | KRX Open API — daily trading | `https://data-dbg.krx.co.kr/svc/apis/sto/stk_bydd_trd` (KOSPI), `etp/etf_bydd_trd` (ETF), `sto/ksq_bydd_trd` (KOSDAQ); also `knx_…` (KONEX; out of scope) | every listed security, one market per call, per date, from 2010-01-04; includes delisted securities | **only source of daily bars** |
 | KRX Open API — indices | `idx/kospi_dd_trd`, `idx/kosdaq_dd_trd` (also `krx_dd_trd`) | every index of the family per date, from 2010-01-04 | KOSPI, KOSPI 200, KOSDAQ, KOSDAQ 150 for benchmarks |
 | KRX Open API — security master | `sto/stk_isu_base_info` | ISIN, listing date, share class, par value | optional fields in `securities.csv` |
+| KRX data site — 지수구성종목 (needs a member login) | `https://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd`, `bld=dbms/MDC/STAT/standard/MDCSTAT00601`, `indIdx=1`, `indIdx2=028` (KOSPI 200) / `034` (KOSPI 100), `trdDd` | the members on any date from 2014-05-02 | the `indices` column of the universe files |
 | data.go.kr 금융위원회_주식배당정보 (15043284) | `apis.data.go.kr/1160100/GetStocDiviInfoService_V2/getDiviInfo_V2` | ~72k dividend records since 1985, one table, no date filter | price factors |
 | data.go.kr 금융위원회_주식권리일정정보 (15059609) | `apis.data.go.kr/1160100/GetStocRighScheService_V2/getRighExerReasSche_V2` | ~1.26M rows, corporate-action dates since 2010; date filters ignored | `corporate_actions.csv` (research only) |
 | Yahoo Finance via `yfinance` ≥ 0.2.54 | `{code}.KS` | daily bars, split-adjusted by Yahoo | cross-check only (`[crosscheck]` extra) |
@@ -16,6 +17,8 @@ Keys: `KRX_API_KEY` (header `AUTH_KEY`, per-service approval), `DATA_GO_KR_KEY` 
 from the environment only, whitespace stripped. data.go.kr takes its key as the URL parameter
 `serviceKey`, and HTTP error messages quote the URL, so every error and log line goes through
 `client.redact` (`serviceKey=***`, and the key values themselves, plain or URL-encoded).
+`KRX_ID` / `KRX_PW` (a data.krx.co.kr member login) are only for index members; the password is
+only ever in the login form's POST body and is redacted from network errors too.
 
 ## Downloads
 
@@ -30,6 +33,17 @@ from the environment only, whitespace stripped. data.go.kr takes its key as the 
   download command with `network error, stopping (re-run the same command to resume)`.
 - **Rate:** ≥ 0.2 s between KRX calls; ~13,000 calls in one afternoon hit no quota (~100
   trading days per minute per market).
+- **Index members (`krx_members.py`):** the data site answers `LOGOUT` to anyone not logged in
+  (since 2026, every screen). The login is pykrx's: GET the login page and its iframe for a
+  session cookie, POST `MDCCOMS001D1.cmd` with `mbrId` / `pw`; `CD001` = logged in, `CD011` =
+  logged in elsewhere (sent again with `skipDup=Y`), `CD010` = the site wants a new password.
+  Sessions last about an hour: a `LOGOUT` answer triggers one new login. One call per (index,
+  trading day) → `raw/krx_members/{KOSPI200,KOSPI100}/{YYYY}/{YYYYMMDD}.csv.gz`, from
+  2014-05-02 (the site's first date), trading days taken from `raw/krx/KOSPI`. ≥ 1 s between
+  calls (KRX put the site behind the login over bot traffic). `all` fetches only the last 30
+  days, so the first full download (about 6,200 calls, about 2 hours) can't hold up a daily
+  update: that is `krx-members` / `klean update members`. Checked on 2026-12-21: 200 and 100
+  members on 2014-05-02, 2018-01-02, 2022-12-02 and 2026-12-18.
 - **data.go.kr:** whole tables, 10,000 rows per page; the gateway resets connections often, so
   each page is retried up to 8–10 times; `rights` writes pages to `raw/rights/.partial/` and
   resumes. Only the newest snapshot is kept; refreshed at most daily (dividends) / weekly (rights)
@@ -45,12 +59,17 @@ from the environment only, whitespace stripped. data.go.kr takes its key as the 
 | `lean/equity/krx/daily/{code}.zip` | `yyyyMMdd 00:00,o,h,l,c,v`, prices × 10,000, raw KRW |
 | `lean/equity/krx/factor_files/{code}.csv` | `date,price_factor,split_factor,reference_price` |
 | `lean/equity/krx/map_files/{code}.csv` | first trading date; `20501231` or the last trading date (delisting) |
-| `lean/equity/krx/universe/yyyyMMdd.zip` | `code,market,close,volume,value,market_cap,shares` per trading day |
+| `lean/equity/krx/universe/yyyyMMdd.zip` | `code,market,close,volume,value,market_cap,shares,indices` per trading day; `indices` = `kospi100;kospi200` etc. (empty without members) |
 | `lean/equity/krx/securities.csv` | code → market, listing span, master fields |
 | `lean/index/krx/daily/{kospi,kospi200}.zip` | index levels (not scaled) |
 | `factor_events.csv` | every adjustment and dividend used (audit trail) |
 | `ohlcv/`, `index/`, `dividends.csv`, `corporate_actions.csv` | CSVs for research |
 
+- **Index members in the universe files:** a day without its own members file uses the latest
+  one up to 10 days earlier (members change only at rebalances; the newest days may not be
+  downloaded yet); beyond that, `indices` is empty. A universe file is rewritten when a members
+  file it uses is newer. Readers (`krx_models.py`, `KrxModels.cs`) treat a missing 8th column as
+  empty, so files and models from before 0.0.42 still work together.
 - **Market of a security** = the endpoint (folder) its rows came from: `KOSPI`, `KOSDAQ` or
   `ETF`. KRX's `MKT_NM` field isn't used, because it also carries segment names such as
   "KOSDAQ GLOBAL", which the tax and tick models wouldn't recognise.
@@ -122,7 +141,10 @@ names 코스피 / 코스피 200, so the build writes `kospi` / `kospi200`), and 
 snapshot — then runs the normal `build`. Content: 29 stocks `D00010`…`D00280` (one preferred,
 `D00015`), 3 ETFs `E000x0`, 2011-01-03 → 2026-09-30; a 5:1 split (D00020, 2018-05-04, KRX base
 price = previous close / 5, so the split factor is exactly 0.2), a delisting (D00030,
-2019-06-28), a listing (D00040, 2015-06-01), yearly cash dividends. Prices are seeded random
+2019-06-28), a listing (D00040, 2015-06-01), yearly cash dividends, and index members from
+2014-05-02 in `raw/krx_members/` ("KOSPI 200" = the 20 largest common stocks, "KOSPI 100" the 10
+largest, rechosen on the first trading day of June and December; no random numbers, so the
+price series didn't change). Prices are seeded random
 walks (one market factor pinned to ~4%/year, noise per stock netting to zero), on the tick grid;
 the output is deterministic. klean passes LEAN's KRX holidays so the calendar matches LEAN's.
 
@@ -155,5 +177,7 @@ includes the full session is available.
 - Rights issues are adjusted like splits; LEAN reports them as split events.
 - ~33% of corporate-action events have no code (companies missing from the dividend table).
 - Map files carry only first/last dates (no code changes or mergers).
+- Index members only from 2014-05-02 (the data site's first date), and only KOSPI 200 and
+  KOSPI 100; ETF holdings (the same site's PDF screen, MDCSTAT05001) aren't downloaded.
 - The data sources' terms apply: aikstockdata and Yahoo are non-commercial; data.go.kr 주식권리일정정보
   is 공공누리 type 2.

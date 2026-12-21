@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.42 — 2026-12-21
+
+- **Index members**: which stocks were in the KOSPI 200 and the KOSPI 100 on each trading day since
+  2014-05-02, from KRX's data site (data.krx.co.kr), which needs a free member login: `KRX_ID` and
+  `KRX_PW` in `~/.config/krx-lean.env`. `klean update members` downloads them (the first time
+  about two hours, one request a second; resumable), rebuilds and installs; `klean update data`
+  then keeps the last month up to date. `krx-lean krx-members` is the pipeline command.
+- The daily universe files get an 8th column, `indices` (`kospi100;kospi200`), and the models read
+  it: `in_index(row, "kospi100")` in Python, `row.InIndex("kospi100")` in C#. A strategy can trade
+  an index's members as they were that day (no survivorship bias) instead of the largest stocks
+  by market cap. Files and models from before 0.0.42 still work together (a missing column is
+  empty); projects need `klean update models NAME` for `in_index`.
+- The synthetic demo data has made-up members (KOSPI 200 = the 20 largest, KOSPI 100 = the 10
+  largest, rechosen every June and December), so members universes can be tried without a login.
+
 ## 0.0.41 — 2026-12-20
 
 - **KIWOOM-PAPER**: a second broker for real 모의투자 accounts, Kiwoom Securities, through its REST

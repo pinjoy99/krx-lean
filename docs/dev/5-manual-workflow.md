@@ -18,7 +18,8 @@ krx-lean $R rights                   # ~126 calls, 15–25 min (optional)
 krx-lean $R build                    # ohlcv/, lean/, securities.csv, factor files, universe (~2 min)
 ```
 
-`krx-lean all` = `krx` + `krx-index` + `dividends` (if `DATA_GO_KR_KEY` is set) + `build`,
+`krx-lean all` = `krx` + `krx-index` + `dividends` (if `DATA_GO_KR_KEY` is set) + the last 30 days of
+`krx-members` (if `KRX_ID` / `KRX_PW` are set) + `build`,
 skipping KOSDAQ with a warning if the key lacks its services.
 
 ## Data into LEAN

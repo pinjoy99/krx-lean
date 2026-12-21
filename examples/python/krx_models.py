@@ -272,7 +272,9 @@ def _live_day(date):
 
 class KrxUniverseData(PythonData):
     """One row of data/equity/krx/universe/yyyyMMdd.zip: a security that traded that day.
-    Properties: board, close, volume, trading_value, market_cap, shares (raw KRW)."""
+    Properties: board, close, volume, trading_value, market_cap, shares (raw KRW), and indices:
+    the indices the stock belonged to that day, e.g. "kospi100;kospi200" (empty without
+    `klean update members`). Test membership with ``in_index(row, "kospi100")``."""
 
     def get_source(self, config, date, is_live):
         folder = os.path.join(_data_folder(), "equity", "krx", "universe")
@@ -309,4 +311,14 @@ class KrxUniverseData(PythonData):
         row["trading_value"] = num(c[4])
         row["market_cap"] = num(c[5])
         row["shares"] = num(c[6])
+        row["indices"] = c[7].strip() if len(c) > 7 else ""
         return row
+
+
+INDEX_MEMBERS = ("kospi200", "kospi100")     # the indices `klean update members` downloads (from 2014-05-02)
+
+
+def in_index(row, index: str) -> bool:
+    """True if a KrxUniverseData row's stock was a member of ``index`` ("kospi200", "kospi100") that day.
+    The members come from `klean update members`; without them this is always False."""
+    return index.lower() in row["indices"].split(";")

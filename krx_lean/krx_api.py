@@ -131,6 +131,12 @@ def read_day(path: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
+def has_rows(path: Path) -> bool:
+    """False for a day file stored empty (a non-trading day, or a date with no answer)."""
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return bool(f.read(1))
+
+
 def weekdays(start: str, end: str):
     d = dt.datetime.strptime(start, "%Y%m%d").date()
     stop = dt.datetime.strptime(end, "%Y%m%d").date()

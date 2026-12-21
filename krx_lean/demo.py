@@ -143,6 +143,27 @@ def generate(root: Path, holidays: set[str] | None = None, start: str = START, e
                          "ACC_TRDVOL": "0", "ACC_TRDVAL": "0", "MKTCAP": "0"})
         write_day(day_path(root, "KOSPI", day, subdir="krx_index"), rows)
 
+    # Index members (data.krx.co.kr format), from 2014-05-02 like the real site: "KOSPI 200" is the
+    # 20 largest common stocks, "KOSPI 100" the 10 largest, chosen again on the first trading day of
+    # June and December; a stock that delists leaves at once. No random numbers: the series above
+    # stay the same.
+    members: dict[str, list[str]] = {}
+    month = None
+    for day in days:
+        if day < "20140502":
+            continue
+        boards = rows_by_day[day]
+        caps = {r["ISU_CD"]: int(r["MKTCAP"]) for r in boards.get("KOSPI", []) if r["ISU_CD"].endswith("0")}
+        if not members or (day[4:6] in ("06", "12") and day[4:6] != month):
+            ranked = sorted(caps, key=lambda c: -caps[c])
+            members = {"KOSPI200": ranked[:20], "KOSPI100": ranked[:10]}
+        month = day[4:6]
+        for index, codes in members.items():
+            members[index] = [c for c in codes if c in caps]
+            write_day(day_path(root, index, day, subdir="krx_members"),
+                      [{"ISU_SRT_CD": c, "ISU_ABBRV": f"SYNTHETIC DEMO {c}", "MKTCAP": str(caps[c])}
+                       for c in members[index]])
+
     # Dividends (data.go.kr format): one cash dividend a year for common stocks, record date =
     # the last trading day of the year.
     year_end = {}

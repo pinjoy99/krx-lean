@@ -24,6 +24,11 @@ status, `compare`; planned `check-models` (run the `CHECK` cases in both languag
 - Dividends with only a rate (~13%): amounts from another source (e.g. DART) or historical par.
 - Map files: code changes and mergers.
 - Universe flags (관리종목, 투자경고, 거래정지, sector): need another source.
+- More index members (KOSPI 50, KOSDAQ 150, KRX 300): the same data-site screen, other `indIdx` /
+  `indIdx2` codes, not yet checked against the site.
+- ETF holdings (PDF) by date: the data site's MDCSTAT05001 screen answered for KODEX 200 on
+  2012-01-02, 2018-01-02 and 2026-12-18 (pykrx, logged in); LEAN's `universes/etf/{ticker}/yyyyMMdd.csv`
+  format would make `universe.etf(...)` work on KRX.
 
 ## Models
 

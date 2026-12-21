@@ -69,6 +69,21 @@ def select(self, data):
     return [d.symbol for d in stocks[:20]]
 ```
 
+**Index members.** With `klean update members` (a free KRX login, see
+[2. Keys and data](2-data.md#krx-member-login-optional-kospi-200--kospi-100-members)) each row
+also says which indices the stock was in that day, from 2014-05-02:
+
+```python
+from krx_models import in_index
+
+self.add_universe(KrxUniverseData, SecurityType.EQUITY, "kospi100", Resolution.DAILY,
+                  Market.KRX, lambda data: [d.symbol for d in data if in_index(d, "kospi100")])
+```
+
+`in_index(d, "kospi200")` works the same; in C#, `d.InIndex("kospi100")`. Without the members
+download (or before 2014-05-02) it is always false, so the universe is empty. Projects made
+before 0.0.42 need `klean update models NAME` for `in_index`.
+
 The selection sees the **previous trading day's** values. Liquidate securities that leave the
 universe yourself (`on_securities_changed`). The `top-market-cap` template is a complete
 example in both languages.

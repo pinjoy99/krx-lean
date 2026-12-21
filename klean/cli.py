@@ -8,6 +8,7 @@ Setup
 
 Keeping up to date
     klean update data [--root DATA_ROOT]                download new days, rebuild, install into the workspace
+    klean update members                                KOSPI 200 / 100 members since 2014 (KRX_ID / KRX_PW)
     klean update lean [--commit C]                      rebuild LEAN at the tested (or another) commit
     klean update models NAME... | --all                 refresh projects' copies of the KRX models (.bak kept)
     klean update klean                                  git pull the krx-lean clone
@@ -573,8 +574,8 @@ def load_env_file(path: Path) -> list[str]:
     return names
 
 
-def cmd_update(args) -> int:
-    """The daily routine in one command: `krx-lean --root R all`, then `klean install data --root R`."""
+def _update_setup(args) -> tuple:
+    """(workspace, krx-lean data root, env file) for the `update` commands; loads the env file."""
     ws = Workspace.load(Path.cwd())
     if results.is_demo_data(ws):
         raise KleanError(f"{ws.root} holds SYNTHETIC demo data: nothing to update (real data goes in its own workspace)")
@@ -589,6 +590,29 @@ def cmd_update(args) -> int:
             print(f"klean: {', '.join(names)} from {env_file}")
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
+    return ws, root, env_file
+
+
+def cmd_update_members(args) -> int:
+    """KOSPI 200 / KOSPI 100 members for every trading day since 2014-05-02 (the first run takes about
+    two hours; later ones fetch only new days), then rebuild the universe files and install them."""
+    ws, root, env_file = _update_setup(args)
+    from krx_lean import cli as pipeline
+    if not (os.environ.get("KRX_ID", "").strip() and os.environ.get("KRX_PW", "")):
+        raise KleanError(f"index members need a free KRX member login (data.krx.co.kr): put KRX_ID=... and "
+                         f"KRX_PW=... in {env_file}")
+    print(f"klean: krx-lean --root {root} krx-members (one request a second; stop with Ctrl-C and run it "
+          "again to continue)", flush=True)
+    code = pipeline.main(["--root", str(root), "krx-members"])
+    print(f"klean: krx-lean --root {root} build", flush=True)
+    pipeline.main(["--root", str(root), "build"])
+    install_data(ws, root=root)
+    return code
+
+
+def cmd_update(args) -> int:
+    """The daily routine in one command: `krx-lean --root R all`, then `klean install data --root R`."""
+    ws, root, env_file = _update_setup(args)
     from krx_lean import cli as pipeline
     print(f"klean: krx-lean --root {root} all", flush=True)
     try:
@@ -949,9 +973,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--sample-data", action="store_true", help="also copy LEAN's sample data (US equities etc.)")
     s.set_defaults(func=cmd_init)
 
-    s = sub.add_parser("update", help="update data | lean | models | klean | all")
+    s = sub.add_parser("update", help="update data | members | lean | models | klean | all")
     nsub = s.add_subparsers(dest="noun", metavar="<noun>")
     update_data_args(nsub.add_parser("data", help="download new KRX days, rebuild, and install into this workspace"))
+    update_data_args(nsub.add_parser("members", help="download KOSPI 200 / KOSPI 100 members since 2014 (needs "
+                                                     "KRX_ID / KRX_PW), rebuild, and install"), func=cmd_update_members)
     update_lean_args(nsub.add_parser("lean", help="check out a LEAN commit (default: the tested one) and rebuild"))
     update_models_args(nsub.add_parser("models", help="replace projects' copies of the KRX models with the current "
                                                       "ones (old copy kept as .bak)"))

@@ -30,6 +30,15 @@ klean doctor || fail "doctor reports a problem"
 klean status data | grep -q "SYNTHETIC DEMO DATA" || fail "data status doesn't say the data is synthetic"
 klean status all | grep -q "no projects" || fail "status all"
 klean data status >/dev/null || fail 'the 0.0.9 name "klean data status" no longer works'
+python - <<'EOF2' || fail "the universe files' index members"
+import csv, io, zipfile
+with zipfile.ZipFile("data/equity/krx/universe/20200102.zip") as z:
+    rows = list(csv.DictReader(io.TextIOWrapper(z.open("20200102.csv"))))
+k100 = [r for r in rows if "kospi100" in r["indices"].split(";")]
+k200 = [r for r in rows if "kospi200" in r["indices"].split(";")]
+assert len(k100) == 10 and len(k200) == 20, (len(k100), len(k200))
+print("universe files: 10 synthetic KOSPI 100 and 20 KOSPI 200 members on 2020-01-02")
+EOF2
 
 step "backtests: C# and Python must be identical"
 klean create-project Cs --language csharp --template top-market-cap

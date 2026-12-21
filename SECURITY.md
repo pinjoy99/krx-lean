@@ -13,8 +13,8 @@ send an order to a KIS real-trading server or a real-money account (klean is pap
 
 ## What to know when using krx-lean
 
-- **API keys** (KRX Open API, data.go.kr, and the optional 모의투자 keys `KIS_PAPER_…` and
-  `KIWOOM_PAPER_…`) are
+- **API keys** (KRX Open API, data.go.kr, the optional data.krx.co.kr login `KRX_ID` /
+  `KRX_PW`, and the optional 모의투자 keys `KIS_PAPER_…` and `KIWOOM_PAPER_…`) are
   read from environment variables or `~/.config/krx-lean.env`. Keep that file readable only by
   you (`chmod 600`); never commit keys or paste them into issues. If a key was exposed, reissue
   it on the provider's site.

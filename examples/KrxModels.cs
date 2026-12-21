@@ -5,7 +5,7 @@
  * installed by `python -m krx_lean lean-install <Lean/Data>`:
  *   Data/equity/krx/securities.csv        code -> market (KOSPI / KOSDAQ / KONEX / ETF)
  *   Data/equity/krx/universe/yyyyMMdd.zip daily universe rows (code, market, close, volume,
- *                                         value, market_cap, shares)
+ *                                         value, market_cap, shares, indices)
  *
  * Tax rates and tick sizes: see docs/dev/4-krx-models.md for sources.
  */
@@ -356,6 +356,13 @@ namespace QuantConnect.Algorithm.CSharp
         public decimal TradingValue { get; set; }
         public decimal MarketCap { get; set; }
         public decimal Shares { get; set; }
+        /// <summary>Indices the stock belonged to that day, e.g. "kospi100;kospi200" (empty without
+        /// `klean update members`).</summary>
+        public string Indices { get; set; } = "";
+
+        /// <summary>True if the stock was a member of <paramref name="index"/> ("kospi200", "kospi100") that day.</summary>
+        public bool InIndex(string index) =>
+            Array.IndexOf(Indices.Split(';'), index.ToLowerInvariant()) >= 0;
 
         public override DateTime EndTime
         {
@@ -406,6 +413,7 @@ namespace QuantConnect.Algorithm.CSharp
                 TradingValue = D(c[4]),
                 MarketCap = D(c[5]),
                 Shares = D(c[6]),
+                Indices = c.Length > 7 ? c[7].Trim() : "",
             };
         }
     }

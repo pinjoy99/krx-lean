@@ -11,7 +11,7 @@ from pathlib import Path
 import requests
 import urllib3
 
-from krx_lean import build, demo, dividends, krx_api, lean_install, rights, scraper, verify, yahoo
+from krx_lean import build, demo, dividends, krx_api, krx_members, lean_install, rights, scraper, verify, yahoo
 from krx_lean.client import Client, redact
 
 
@@ -23,7 +23,8 @@ def main(argv: list[str] | None = None) -> int:
         # downloaded is on disk and is skipped next time
         logging.error("network error, stopping (re-run the same command to resume): %s: %s",
                       type(e).__name__, redact(e, os.environ.get("KRX_API_KEY", "").strip(),
-                                               os.environ.get("DATA_GO_KR_KEY", "").strip()))
+                                               os.environ.get("DATA_GO_KR_KEY", "").strip(),
+                                               os.environ.get("KRX_PW", "")))
         return 1
 
 
@@ -67,6 +68,15 @@ def _main(argv: list[str] | None = None) -> int:
     i.add_argument("--markets", default="KOSPI,KOSDAQ",
                    help=f"comma-separated, default %(default)s (in scope); also {', '.join(krx_api.INFO_ENDPOINTS)}")
 
+    mb = sub.add_parser("krx-members", help="download KOSPI 200 / KOSPI 100 members per trading day from "
+                        "data.krx.co.kr, from 2014-05-02 (needs KRX_ID / KRX_PW, a free KRX member login)")
+    mb.add_argument("--indices", default=",".join(krx_members.INDICES), help="comma-separated, default %(default)s")
+    mb.add_argument("--start", help=f"first date YYYYMMDD (default: {krx_members.FIRST_DATE})")
+    mb.add_argument("--end", help="last date YYYYMMDD (default: today KST)")
+    mb.add_argument("--force", action="store_true", help="re-download dates already on disk")
+    mb.add_argument("--min-interval", type=float, default=1.0,
+                    help="seconds between requests (default: 1; KRX asks bots to go easy)")
+
     dv = sub.add_parser("dividends", help="download dividend history from data.go.kr (needs DATA_GO_KR_KEY)")
     dv.add_argument("--max-age-days", type=float, default=1, help="skip if the saved copy is newer (default: 1)")
     dv.add_argument("--force", action="store_true", help="download even if the saved copy is recent")
@@ -102,7 +112,8 @@ def _main(argv: list[str] | None = None) -> int:
     dm.add_argument("--start", default=demo.START)
     dm.add_argument("--end", default=demo.END)
 
-    a = sub.add_parser("all", help="krx (KOSPI, ETF, and KOSDAQ if approved) + krx-index + dividends (if DATA_GO_KR_KEY is set) + build; needs KRX_API_KEY")
+    a = sub.add_parser("all", help="krx (KOSPI, ETF, and KOSDAQ if approved) + krx-index + dividends (if DATA_GO_KR_KEY is set) "
+                       "+ krx-members (if KRX_ID / KRX_PW are set) + build; needs KRX_API_KEY")
     a.add_argument("--no-lean", action="store_true")
     a.add_argument("--market", default="krx")
 
@@ -153,6 +164,17 @@ def _main(argv: list[str] | None = None) -> int:
             krx_api.scrape_krx_info(kc, root, date=args.date, markets=markets)
         except krx_api.KrxApiError as e:
             logging.error("KRX API error: %s", e)
+            return 1
+    elif args.cmd == "krx-members":
+        indices = [m.strip().upper() for m in args.indices.split(",") if m.strip()]
+        unknown = set(indices) - set(krx_members.INDICES)
+        if unknown:
+            p.error(f"unknown index(es): {', '.join(sorted(unknown))}; known: {', '.join(krx_members.INDICES)}")
+        try:
+            krx_members.scrape_members(krx_members.client_from_env(min_interval=max(args.min_interval, 0.5)), root,
+                                       indices, start=args.start, end=args.end, force=args.force)
+        except krx_members.KrxLoginError as e:
+            logging.error("%s", e)
             return 1
     elif args.cmd == "dividends":
         try:
@@ -218,6 +240,16 @@ def _main(argv: list[str] | None = None) -> int:
                 failed = True
         else:
             logging.warning("DATA_GO_KR_KEY not set: no dividends, so prices won't be dividend-adjusted")
+        if os.environ.get("KRX_ID", "").strip() and os.environ.get("KRX_PW", ""):    # index members
+            try:
+                # only the last month: the first full download (from 2014, about 2 hours) is its own
+                # command, `krx-members` (`klean update members`), so it can't hold up a daily update
+                recent = (dt.datetime.now(krx_api.KST).date() - dt.timedelta(days=30)).strftime("%Y%m%d")
+                krx_members.scrape_members(krx_members.client_from_env(), root, start=recent)
+            except (krx_members.KrxLoginError, requests.exceptions.RequestException, urllib3.exceptions.HTTPError) as e:
+                # the prices are downloaded: build them anyway, the members catch up next time
+                logging.error("index members not updated: %s", redact(e, os.environ.get("KRX_PW", "")))
+                failed = True
         build.build(root, lean=not args.no_lean, market=args.market)
         return 1 if failed else 0
     return 0

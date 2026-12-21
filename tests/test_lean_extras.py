@@ -33,9 +33,9 @@ class LeanExtrasTest(unittest.TestCase):
         self.assertEqual(lean_extras.build_universe(self.root, lean), 1)
         with zipfile.ZipFile(lean / "equity" / "krx" / "universe" / "20180504.zip") as z:
             lines = z.read("20180504.csv").decode().splitlines()
-        self.assertEqual(lines, ["code,market,close,volume,value,market_cap,shares",
-                                 "005930,KOSPI,51900,10,1000,333,5",
-                                 "069500,ETF,30000,1,30000,9,3"])
+        self.assertEqual(lines, ["code,market,close,volume,value,market_cap,shares,indices",
+                                 "005930,KOSPI,51900,10,1000,333,5,",
+                                 "069500,ETF,30000,1,30000,9,3,"])
         # Up to date -> not rewritten; a newer raw file -> rewritten.
         self.assertEqual(lean_extras.build_universe(self.root, lean), 0)
         raw = self.root / "raw" / "krx" / "KOSPI" / "2018" / "20180504.csv.gz"

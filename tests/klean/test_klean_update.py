@@ -94,6 +94,26 @@ class UpdateTest(unittest.TestCase):
     def args(self, **kw):
         return type("Args", (), {"root": None, "env_file": str(Path(self.tmp.name).resolve() / "none.env"), **kw})()
 
+    def test_update_members(self):
+        saved = {k: os.environ.pop(k) for k in ("KRX_ID", "KRX_PW") if k in os.environ}
+        try:
+            with self.assertRaisesRegex(KleanError, "KRX_ID=... and KRX_PW=..."):
+                quiet(cli.cmd_update_members, self.args(root=str(self.data_root)))
+            env = Path(self.tmp.name) / "krx.env"
+            env.write_text("KRX_ID=me\nKRX_PW=secret\n")
+            calls = []
+            with mock.patch("krx_lean.cli.main", lambda argv: calls.append(argv) or 0), self.assertLogs(level="INFO"):
+                code, out = quiet(cli.cmd_update_members, self.args(root=str(self.data_root), env_file=str(env)))
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, [["--root", str(self.data_root), "krx-members"],
+                                     ["--root", str(self.data_root), "build"]])
+            self.assertIn("KRX_ID, KRX_PW from", out)
+            self.assertNotIn("secret", out)
+        finally:
+            for k in ("KRX_ID", "KRX_PW"):
+                os.environ.pop(k, None)
+            os.environ.update(saved)
+
     def test_update_remembers_the_root_and_installs(self):
         with self.assertRaises(KleanError):                    # no root known yet
             cli.cmd_update(self.args())

@@ -24,6 +24,10 @@ prints and `console.txt` in the run folder (`klean logs PROJECT --console`).
 | `401 Unauthorized API Call` | that KRX service isn't approved yet |
 | `KOSDAQ price skipped: this service isn't approved for your KRX key` | not an error: KOSPI and ETFs are complete. For KOSDAQ, approve 코스닥 일별매매정보 and KOSDAQ 시리즈 일별시세정보, then run the update again |
 | `DATA_GO_KR_KEY not set: no dividends` | add the data.go.kr key; prices are otherwise not dividend-adjusted |
+| `KRX_ID / KRX_PW are not set` | index members need a free data.krx.co.kr member login in `~/.config/krx-lean.env` ([2. Keys and data](2-data.md#krx-member-login-optional-kospi-200--kospi-100-members)) |
+| `KRX login refused for …` | the ID or password is wrong; check them by logging in on data.krx.co.kr in a browser |
+| `the site asks you to change your password` | log in on data.krx.co.kr in a browser, change the password, update `KRX_PW` |
+| `in_index(...)` is always false / the members universe is empty | run `klean update members` (and `klean update models NAME` for projects made before 0.0.42); members start on 2014-05-02 |
 | data.go.kr errors on a new key | wait an hour; use the *Decoding* key |
 | `network error, stopping (re-run the same command to resume)` | a timeout or dropped connection: run the same command again; days already downloaded are kept |
 | `krx --sample` data can't run any template | expected: KRX's sample endpoint has no KOSPI 200 and only a few rotating stocks; use the [synthetic demo](demo.md) instead |
