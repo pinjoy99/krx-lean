@@ -11,6 +11,7 @@ import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from krx_lean import cli, krx_members, lean_extras
 from krx_lean.krx_api import write_day
@@ -54,6 +55,9 @@ class FakeSite(BaseHTTPRequestHandler):
         cookie = self.headers.get("Cookie", "")
         if st["session"] is None or f"JSESSIONID={st['session']}" not in cookie:
             return self._send("LOGOUT")
+        if st["stall"]:                            # a slow answer: longer than the client's timeout
+            st["stall"] -= 1
+            time.sleep(0.5)
         if st["expire_next"]:                      # the site's session ends between two requests
             st["expire_next"], st["session"] = False, None
             return self._send("LOGOUT")
@@ -66,7 +70,8 @@ class KrxMembersTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name).resolve()
-        FakeSite.state = {"calls": [], "logins": 0, "session": None, "duplicate": False, "expire_next": False}
+        FakeSite.state = {"calls": [], "logins": 0, "session": None, "duplicate": False, "expire_next": False,
+                           "stall": 0}
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeSite)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.site = f"http://127.0.0.1:{self.server.server_port}"
@@ -90,6 +95,18 @@ class KrxMembersTest(unittest.TestCase):
         sent = [call for call in FakeSite.state["calls"] if call[0] == "POST" and "bld" in call[2]]
         self.assertEqual(sent[-1][2], {"bld": krx_members.MEMBERS_BLD, "indIdx": "1", "indIdx2": "034",
                                        "trdDd": "20180102"})
+
+    def test_timeouts_are_asked_again(self):
+        c = self.client()
+        c.timeout = 0.2
+        FakeSite.state["stall"] = 2
+        with mock.patch.object(krx_members, "RETRY_WAITS", (0, 0)), self.assertLogs(level="WARNING") as logs:
+            self.assertEqual(len(c.members("KOSPI200", "20180102")), 2)
+        self.assertEqual(sum("asking again" in m for m in logs.output), 2)
+        FakeSite.state["stall"] = 3                    # more than the retries: the error goes up
+        with mock.patch.object(krx_members, "RETRY_WAITS", (0, 0)), self.assertLogs(level="WARNING"):
+            with self.assertRaises(krx_members.requests.exceptions.Timeout):
+                c.members("KOSPI200", "20180102")
 
     def test_wrong_password(self):
         with self.assertRaisesRegex(krx_members.KrxLoginError, "refused for me .*CD002"):

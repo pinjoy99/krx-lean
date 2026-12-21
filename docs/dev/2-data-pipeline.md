@@ -40,7 +40,8 @@ only ever in the login form's POST body and is redacted from network errors too.
   Sessions last about an hour: a `LOGOUT` answer triggers one new login. One call per (index,
   trading day) → `raw/krx_members/{KOSPI200,KOSPI100}/{YYYY}/{YYYYMMDD}.csv.gz`, from
   2014-05-02 (the site's first date), trading days taken from `raw/krx/KOSPI`. ≥ 1 s between
-  calls (KRX put the site behind the login over bot traffic). `all` fetches only the last 30
+  calls (KRX put the site behind the login over bot traffic). A timeout, dropped connection or 5xx is asked
+  again after 10, 30, 90 and 270 s (the real site stalled once after ~600 calls). `all` fetches only the last 30
   days, so the first full download (about 6,200 calls, about 2 hours) can't hold up a daily
   update: that is `krx-members` / `klean update members`. Checked on 2026-12-21: 200 and 100
   members on 2014-05-02, 2018-01-02, 2022-12-02 and 2026-12-18.

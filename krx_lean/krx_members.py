@@ -19,7 +19,10 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import os
+import time
 from pathlib import Path
+
+import requests
 
 from krx_lean import krx_api
 from krx_lean.client import Client
@@ -40,6 +43,7 @@ MEMBERS_BLD = "dbms/MDC/STAT/standard/MDCSTAT00601"       # [11006] 지수구성
 # 200 and 100 members on 2014-05-02, 2018-01-02, 2022-12-02 and 2026-12-18.
 INDICES = {"KOSPI200": ("1", "028"), "KOSPI100": ("1", "034")}
 FIRST_DATE = "20140502"            # the site has no members before this date
+RETRY_WAITS = (10, 30, 90, 270)    # seconds before asking again after a timeout
 
 
 class KrxLoginError(Exception):
@@ -99,11 +103,7 @@ class KrxSiteClient(Client):
         for attempt in range(2):
             if not self.logged_in:
                 self.login()
-            self._throttle()
-            resp = self.session.post(self._url(DATA_URL), data={"bld": bld, **params},
-                                     headers={"Referer": self._url(REFERER), "X-Requested-With": "XMLHttpRequest"},
-                                     timeout=self.timeout)
-            resp.raise_for_status()
+            resp = self._post_data({"bld": bld, **params})
             if resp.text.strip() == "LOGOUT":
                 self.logged_in = False
                 if attempt == 0:
@@ -116,6 +116,28 @@ class KrxSiteClient(Client):
                 raise KrxLoginError(f"data.krx.co.kr: unexpected answer {resp.text[:120]!r}") from None
             return data.get("output") or data.get("OutBlock_1") or []
         return []
+
+    def _post_data(self, form: dict):
+        """POST a data query, asking again after a timeout or a dropped connection (the site
+        sometimes stalls for a while): after 10, 30, 90 and 270 seconds, then give up."""
+        for attempt in range(len(RETRY_WAITS) + 1):
+            self._throttle()
+            try:
+                resp = self.session.post(self._url(DATA_URL), data=form,
+                                         headers={"Referer": self._url(REFERER), "X-Requested-With": "XMLHttpRequest"},
+                                         timeout=self.timeout)
+                if resp.status_code not in (500, 502, 503, 504):
+                    resp.raise_for_status()
+                    return resp
+                problem = f"HTTP {resp.status_code}"
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+                if attempt == len(RETRY_WAITS):
+                    raise
+                problem = type(e).__name__
+            if attempt == len(RETRY_WAITS):
+                resp.raise_for_status()
+            log.warning("krx-members: %s from data.krx.co.kr, asking again in %d s", problem, RETRY_WAITS[attempt])
+            time.sleep(RETRY_WAITS[attempt])
 
     def members(self, index: str, date: str) -> list[dict]:
         group, number = INDICES[index]

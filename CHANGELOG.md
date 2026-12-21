@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.43 — 2026-12-21
+
+- `krx-members` asks data.krx.co.kr again after a timeout, a dropped connection or a 5xx answer
+  (after 10, 30, 90 and 270 seconds) instead of stopping: the site stalled once after about 600
+  requests in the first real download.
+
 ## 0.0.42 — 2026-12-21
 
 - **Index members**: which stocks were in the KOSPI 200 and the KOSPI 100 on each trading day since
