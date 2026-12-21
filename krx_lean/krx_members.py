@@ -163,15 +163,15 @@ def trading_days(root: Path, start: str, end: str) -> list[str]:
 
 def scrape_members(client: KrxSiteClient, root: Path, indices: list[str] | None = None,
                    start: str | None = None, end: str | None = None, force: bool = False) -> dict:
-    """Fetch the members of each index for every trading day not already on disk."""
+    """Fetch the members of each index for every trading day not already on disk, oldest day first."""
     today = dt.datetime.now(krx_api.KST).date()
     end = end or today.strftime("%Y%m%d")
     recent = (today - dt.timedelta(days=krx_api.RECENT_DAYS)).strftime("%Y%m%d")
     start = max(start or FIRST_DATE, FIRST_DATE)
     stats = {"fetched": 0, "empty": 0, "skipped": 0}
     days = trading_days(root, start, end)
-    for index in indices or list(INDICES):
-        for date in days:
+    for date in days:                        # day by day, every index: a partial run is usable for all of them
+        for index in indices or list(INDICES):
             path = members_path(root, index, date)
             if path.exists() and not force:
                 stats["skipped"] += 1

@@ -5,6 +5,8 @@
 - `krx-members` asks data.krx.co.kr again after a timeout, a dropped connection or a 5xx answer
   (after 10, 30, 90 and 270 seconds) instead of stopping: the site stalled once after about 600
   requests in the first real download.
+- It downloads both indices day by day (it used to do all of KOSPI 200 first), so a run that stops
+  early leaves KOSPI 100 members for the same days.
 
 ## 0.0.42 — 2026-12-21
 
