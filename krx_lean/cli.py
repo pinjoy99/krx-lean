@@ -69,7 +69,7 @@ def _main(argv: list[str] | None = None) -> int:
                    help=f"comma-separated, default %(default)s (in scope); also {', '.join(krx_api.INFO_ENDPOINTS)}")
 
     mb = sub.add_parser("krx-members", help="download KOSPI 200 / KOSPI 100 members per trading day from "
-                        "data.krx.co.kr, from 2014-05-02 (needs KRX_ID / KRX_PW, a free KRX member login)")
+                        "data.krx.co.kr, from 2014-05-02 (no login from 2026-12-25; before that KRX_ID / KRX_PW)")
     mb.add_argument("--indices", default=",".join(krx_members.INDICES), help="comma-separated, default %(default)s")
     mb.add_argument("--start", help=f"first date YYYYMMDD (default: {krx_members.FIRST_DATE})")
     mb.add_argument("--end", help="last date YYYYMMDD (default: today KST)")
@@ -113,7 +113,7 @@ def _main(argv: list[str] | None = None) -> int:
     dm.add_argument("--end", default=demo.END)
 
     a = sub.add_parser("all", help="krx (KOSPI, ETF, and KOSDAQ if approved) + krx-index + dividends (if DATA_GO_KR_KEY is set) "
-                       "+ krx-members (if KRX_ID / KRX_PW are set) + build; needs KRX_API_KEY")
+                       "+ the last month of krx-members + build; needs KRX_API_KEY")
     a.add_argument("--no-lean", action="store_true")
     a.add_argument("--market", default="krx")
 
@@ -240,16 +240,21 @@ def _main(argv: list[str] | None = None) -> int:
                 failed = True
         else:
             logging.warning("DATA_GO_KR_KEY not set: no dividends, so prices won't be dividend-adjusted")
-        if os.environ.get("KRX_ID", "").strip() and os.environ.get("KRX_PW", ""):    # index members
-            try:
-                # only the last month: the first full download (from 2014, about 2 hours) is its own
-                # command, `krx-members` (`klean update members`), so it can't hold up a daily update
-                recent = (dt.datetime.now(krx_api.KST).date() - dt.timedelta(days=30)).strftime("%Y%m%d")
-                krx_members.scrape_members(krx_members.client_from_env(), root, start=recent)
-            except (krx_members.KrxLoginError, requests.exceptions.RequestException, urllib3.exceptions.HTTPError) as e:
-                # the prices are downloaded: build them anyway, the members catch up next time
-                logging.error("index members not updated: %s", redact(e, os.environ.get("KRX_PW", "")))
+        try:                                                       # index members
+            # only the last month: the first full download (from 2014, about 2 hours) is its own
+            # command, `krx-members` (`klean update members`), so it can't hold up a daily update
+            recent = (dt.datetime.now(krx_api.KST).date() - dt.timedelta(days=30)).strftime("%Y%m%d")
+            krx_members.scrape_members(krx_members.client_from_env(), root, start=recent)
+        except krx_members.KrxLoginError as e:
+            if e.needs_login:      # no login set and the site still wants one: members are optional
+                logging.info("index members skipped: %s", e)
+            else:
+                logging.error("index members not updated: %s", e)
                 failed = True
+        except (requests.exceptions.RequestException, urllib3.exceptions.HTTPError) as e:
+            # the prices are downloaded: build them anyway, the members catch up next time
+            logging.error("index members not updated: %s", redact(e, os.environ.get("KRX_PW", "")))
+            failed = True
         build.build(root, lean=not args.no_lean, market=args.market)
         return 1 if failed else 0
     return 0

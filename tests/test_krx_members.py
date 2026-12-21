@@ -53,12 +53,13 @@ class FakeSite(BaseHTTPRequestHandler):
             st["session"] = f"s{st['logins']}"
             return self._send(json.dumps({"_error_code": "CD001"}), cookie=st["session"])
         cookie = self.headers.get("Cookie", "")
-        if st["session"] is None or f"JSESSIONID={st['session']}" not in cookie:
+        logged_in = st["session"] is not None and f"JSESSIONID={st['session']}" in cookie
+        if not logged_in and not st["public"]:     # before 2026-12-25: members only
             return self._send("LOGOUT")
         if st["stall"]:                            # a slow answer: longer than the client's timeout
             st["stall"] -= 1
             time.sleep(0.5)
-        if st["expire_next"]:                      # the site's session ends between two requests
+        if st["expire_next"] and logged_in:        # the site's session ends between two requests
             st["expire_next"], st["session"] = False, None
             return self._send("LOGOUT")
         assert form["bld"] == krx_members.MEMBERS_BLD and form["indIdx"] == "1", form
@@ -71,7 +72,7 @@ class KrxMembersTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name).resolve()
         FakeSite.state = {"calls": [], "logins": 0, "session": None, "duplicate": False, "expire_next": False,
-                           "stall": 0}
+                           "stall": 0, "public": False}
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeSite)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.site = f"http://127.0.0.1:{self.server.server_port}"
@@ -81,8 +82,24 @@ class KrxMembersTest(unittest.TestCase):
         self.server.server_close()
         self.tmp.cleanup()
 
-    def client(self, password="secret"):
-        return krx_members.KrxSiteClient("me", password, min_interval=0, site=self.site)
+    def client(self, password="secret", user="me"):
+        return krx_members.KrxSiteClient(user, password, min_interval=0, site=self.site)
+
+    def test_no_login_needed_once_the_site_is_public(self):
+        FakeSite.state["public"] = True                # KRX's notice: from 2026-12-25
+        c = self.client(user="", password="")
+        self.assertEqual(len(c.members("KOSPI200", "20180102")), 2)
+        self.assertEqual(FakeSite.state["logins"], 0)
+        c = self.client()                              # a login set (maybe a deleted account): not used
+        self.assertEqual(len(c.members("KOSPI100", "20180102")), 1)
+        self.assertEqual(FakeSite.state["logins"], 0)
+        self.assertFalse([call for call in FakeSite.state["calls"] if "MDCCOMS001" in call[1]])
+
+    def test_members_only_site_without_a_login(self):
+        with self.assertRaises(krx_members.KrxLoginError) as e:
+            self.client(user="", password="").members("KOSPI200", "20180102")
+        self.assertTrue(e.exception.needs_login)
+        self.assertIn("KRX_ID=... and KRX_PW=...", str(e.exception))
 
     def test_login_query_and_relogin_on_logout(self):
         FakeSite.state["duplicate"] = True             # logged in elsewhere: the login retries with skipDup
@@ -151,11 +168,22 @@ class KrxMembersTest(unittest.TestCase):
         self.assertIsNone(lean_extras._members_on(days, "20180113"))
         self.assertIsNone(lean_extras._members_on(days, "20180101"))
 
-    def test_cli_needs_the_login(self):
+    def test_cli_without_a_login(self):
         env = {k: os.environ.pop(k) for k in ("KRX_ID", "KRX_PW") if k in os.environ}
         try:
-            with self.assertRaisesRegex(SystemExit, "KRX_ID / KRX_PW are not set"):
-                cli.main(["--root", str(self.root), "krx-members"])
+            self.assertEqual(krx_members.credentials_from_env(), ("", ""))
+            site = self.site
+            with mock.patch.object(krx_members, "client_from_env",
+                                   lambda **kw: krx_members.KrxSiteClient(min_interval=0, site=site)):
+                with self.assertLogs(level="ERROR") as logs:          # members-only site: a clear error
+                    self.assertEqual(cli.main(["--root", str(self.root), "krx-members", "--start", "20180102",
+                                               "--end", "20180102"]), 1)
+                self.assertIn("wants a login", logs.output[0])
+                FakeSite.state["public"] = True                         # public site: no login needed
+                with self.assertLogs(level="INFO"):
+                    self.assertEqual(cli.main(["--root", str(self.root), "krx-members", "--start", "20180102",
+                                               "--end", "20180102"]), 0)
+                self.assertTrue(krx_members.members_path(self.root, "KOSPI100", "20180102").exists())
         finally:
             os.environ.update(env)
 

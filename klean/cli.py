@@ -8,7 +8,7 @@ Setup
 
 Keeping up to date
     klean update data [--root DATA_ROOT]                download new days, rebuild, install into the workspace
-    klean update members                                KOSPI 200 / 100 members since 2014 (KRX_ID / KRX_PW)
+    klean update members                                KOSPI 200 / 100 members since 2014 (data.krx.co.kr)
     klean update lean [--commit C]                      rebuild LEAN at the tested (or another) commit
     klean update models NAME... | --all                 refresh projects' copies of the KRX models (.bak kept)
     klean update klean                                  git pull the krx-lean clone
@@ -598,9 +598,6 @@ def cmd_update_members(args) -> int:
     two hours; later ones fetch only new days), then rebuild the universe files and install them."""
     ws, root, env_file = _update_setup(args)
     from krx_lean import cli as pipeline
-    if not (os.environ.get("KRX_ID", "").strip() and os.environ.get("KRX_PW", "")):
-        raise KleanError(f"index members need a free KRX member login (data.krx.co.kr): put KRX_ID=... and "
-                         f"KRX_PW=... in {env_file}")
     print(f"klean: krx-lean --root {root} krx-members (one request a second; stop with Ctrl-C and run it "
           "again to continue)", flush=True)
     code = pipeline.main(["--root", str(root), "krx-members"])
@@ -976,8 +973,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("update", help="update data | members | lean | models | klean | all")
     nsub = s.add_subparsers(dest="noun", metavar="<noun>")
     update_data_args(nsub.add_parser("data", help="download new KRX days, rebuild, and install into this workspace"))
-    update_data_args(nsub.add_parser("members", help="download KOSPI 200 / KOSPI 100 members since 2014 (needs "
-                                                     "KRX_ID / KRX_PW), rebuild, and install"), func=cmd_update_members)
+    update_data_args(nsub.add_parser("members", help="download KOSPI 200 / KOSPI 100 members since 2014 (no login "
+                                                     "from 2026-12-25), rebuild, and install"), func=cmd_update_members)
     update_lean_args(nsub.add_parser("lean", help="check out a LEAN commit (default: the tested one) and rebuild"))
     update_models_args(nsub.add_parser("models", help="replace projects' copies of the KRX models with the current "
                                                       "ones (old copy kept as .bak)"))

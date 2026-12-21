@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.44 — 2026-12-22
+
+- Index members no longer need a KRX login once KRX opens its statistics screens to everyone, which
+  its notice says happens on 2026-12-25 (the same day it deletes the member accounts of people who
+  never bought a data product). `krx-members` asks without a login first and logs in only when
+  the site answers LOGOUT and `KRX_ID` / `KRX_PW` are set. Without a login on a members-only site
+  `klean update data` skips the members with a note instead of failing, and `klean update
+  members` says what to do.
+- `klean update data` fetches the last month of members for everyone, not only with a login.
+
 ## 0.0.43 — 2026-12-21
 
 - `krx-members` asks data.krx.co.kr again after a timeout, a dropped connection or a 5xx answer

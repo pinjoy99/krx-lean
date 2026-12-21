@@ -97,8 +97,6 @@ class UpdateTest(unittest.TestCase):
     def test_update_members(self):
         saved = {k: os.environ.pop(k) for k in ("KRX_ID", "KRX_PW") if k in os.environ}
         try:
-            with self.assertRaisesRegex(KleanError, "KRX_ID=... and KRX_PW=..."):
-                quiet(cli.cmd_update_members, self.args(root=str(self.data_root)))
             env = Path(self.tmp.name) / "krx.env"
             env.write_text("KRX_ID=me\nKRX_PW=secret\n")
             calls = []

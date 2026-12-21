@@ -29,9 +29,8 @@ that changed are copied (`… files copied, … unchanged`), so the daily update
 Recent days that KRX hasn't published yet are retried on the next run. Rerun `rights` and
 `krx-info` weekly if you use them.
 
-With `KRX_ID` / `KRX_PW` in the key file, the update also fetches the last month's KOSPI 200 and
-KOSPI 100 members. The first full download of members (from 2014) is a separate, longer run:
-`klean update members` once, about two hours ([2. Keys and data](2-data.md#krx-member-login-optional-kospi-200--kospi-100-members)).
+The update also fetches the last month's KOSPI 200 and KOSPI 100 members. The first full download of members (from 2014) is a separate, longer run:
+`klean update members` once, about two hours ([2. Keys and data](2-data.md#index-members-kospi-200--kospi-100)).
 
 ## Run it automatically
 

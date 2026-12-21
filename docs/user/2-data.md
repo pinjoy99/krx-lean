@@ -40,16 +40,19 @@ Without it prices are adjusted for splits and rights issues but **not for divide
 3. **마이페이지 → 데이터활용 → Open API → 활용신청 현황**: copy the **일반 인증키 (Decoding)**.
    A new key can take about an hour to start working.
 
-## KRX member login (optional: KOSPI 200 / KOSPI 100 members)
+## Index members (KOSPI 200 / KOSPI 100)
 
 The KRX Open API has index levels but not which stocks are in an index. KRX's data site
 (data.krx.co.kr) has the **KOSPI 200 and KOSPI 100 members for every trading day since
-2014-05-02**, and since 2026 it answers only logged-in users. With them a strategy can trade
-"the KOSPI 100 as it was that day" instead of approximating it by market cap.
+2014-05-02**. With them a strategy can trade "the KOSPI 100 as it was that day" instead of
+approximating it by market cap.
 
-1. Sign up for a free member account on <https://data.krx.co.kr/> (회원가입). Use a KRX ID and
-   password: the Naver / Kakao simple logins give klean nothing to log in with.
-2. Put the ID and password in the key file below as `KRX_ID` and `KRX_PW`.
+**No key or login is needed from 2026-12-25**: KRX's notice says its statistics screens are open
+to everyone again from that day (and it deletes the member accounts of people who never bought a
+data product). From December 2025 until then the site answered only logged-in users; for those
+days klean logs in with a free member account if `KRX_ID` and `KRX_PW` are in the key file
+below (a KRX ID and password: the Naver / Kakao simple logins give klean nothing to log in with).
+klean always asks without a login first, so the two lines can stay or go.
 
 The data belongs to KRX: keep it for your own research. KRX put the site behind a login because
 bots overloaded it, so klean asks slowly (one request a second) and only for days it doesn't have.
@@ -67,7 +70,7 @@ nano ~/.config/krx-lean.env
 ```bash
 KRX_API_KEY=your-krx-key
 DATA_GO_KR_KEY=your-data-go-kr-decoding-key
-KRX_ID=your-data-krx-co-kr-id            # optional: index members
+KRX_ID=your-data-krx-co-kr-id            # only before 2026-12-25: index members
 KRX_PW=your-data-krx-co-kr-password
 ```
 
@@ -102,7 +105,7 @@ Optional extras:
 ```bash
 krx-lean --root ~/krx-data krx-info     # security master: ISIN, share class, par value
 krx-lean --root ~/krx-data rights       # corporate-action dates (15–25 min)
-krx-lean --root ~/krx-data krx-members  # KOSPI 200 / 100 members since 2014 (KRX_ID / KRX_PW; about 2 hours)
+krx-lean --root ~/krx-data krx-members  # KOSPI 200 / 100 members since 2014 (about 2 hours)
 krx-lean --root ~/krx-data build        # rebuild after the extras
 ```
 
@@ -119,7 +122,7 @@ ls ~/krx-data/lean/index/krx/daily/                           # kospi.zip, kospi
 In a klean workspace, `klean update members` does the members download, rebuilds and installs.
 The first run takes about two hours (two indices × about 3,100 trading days, one request a
 second); stop it with Ctrl-C any time and run it again to continue. After that, every `klean
-update data` fetches the last month's members too, while `KRX_ID` / `KRX_PW` are set.
+update data` fetches the last month's members too.
 
 The data folder (`~/krx-data`):
 

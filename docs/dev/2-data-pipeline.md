@@ -7,7 +7,7 @@
 | KRX Open API — daily trading | `https://data-dbg.krx.co.kr/svc/apis/sto/stk_bydd_trd` (KOSPI), `etp/etf_bydd_trd` (ETF), `sto/ksq_bydd_trd` (KOSDAQ); also `knx_…` (KONEX; out of scope) | every listed security, one market per call, per date, from 2010-01-04; includes delisted securities | **only source of daily bars** |
 | KRX Open API — indices | `idx/kospi_dd_trd`, `idx/kosdaq_dd_trd` (also `krx_dd_trd`) | every index of the family per date, from 2010-01-04 | KOSPI, KOSPI 200, KOSDAQ, KOSDAQ 150 for benchmarks |
 | KRX Open API — security master | `sto/stk_isu_base_info` | ISIN, listing date, share class, par value | optional fields in `securities.csv` |
-| KRX data site — 지수구성종목 (needs a member login) | `https://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd`, `bld=dbms/MDC/STAT/standard/MDCSTAT00601`, `indIdx=1`, `indIdx2=028` (KOSPI 200) / `034` (KOSPI 100), `trdDd` | the members on any date from 2014-05-02 | the `indices` column of the universe files |
+| KRX data site — 지수구성종목 (member login from 2025-12 to 2026-12-24) | `https://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd`, `bld=dbms/MDC/STAT/standard/MDCSTAT00601`, `indIdx=1`, `indIdx2=028` (KOSPI 200) / `034` (KOSPI 100), `trdDd` | the members on any date from 2014-05-02 | the `indices` column of the universe files |
 | data.go.kr 금융위원회_주식배당정보 (15043284) | `apis.data.go.kr/1160100/GetStocDiviInfoService_V2/getDiviInfo_V2` | ~72k dividend records since 1985, one table, no date filter | price factors |
 | data.go.kr 금융위원회_주식권리일정정보 (15059609) | `apis.data.go.kr/1160100/GetStocRighScheService_V2/getRighExerReasSche_V2` | ~1.26M rows, corporate-action dates since 2010; date filters ignored | `corporate_actions.csv` (research only) |
 | Yahoo Finance via `yfinance` ≥ 0.2.54 | `{code}.KS` | daily bars, split-adjusted by Yahoo | cross-check only (`[crosscheck]` extra) |
@@ -17,7 +17,7 @@ Keys: `KRX_API_KEY` (header `AUTH_KEY`, per-service approval), `DATA_GO_KR_KEY` 
 from the environment only, whitespace stripped. data.go.kr takes its key as the URL parameter
 `serviceKey`, and HTTP error messages quote the URL, so every error and log line goes through
 `client.redact` (`serviceKey=***`, and the key values themselves, plain or URL-encoded).
-`KRX_ID` / `KRX_PW` (a data.krx.co.kr member login) are only for index members; the password is
+`KRX_ID` / `KRX_PW` (a data.krx.co.kr member login) are only for index members before 2026-12-25; the password is
 only ever in the login form's POST body and is redacted from network errors too.
 
 ## Downloads
@@ -33,8 +33,11 @@ only ever in the login form's POST body and is redacted from network errors too.
   download command with `network error, stopping (re-run the same command to resume)`.
 - **Rate:** ≥ 0.2 s between KRX calls; ~13,000 calls in one afternoon hit no quota (~100
   trading days per minute per market).
-- **Index members (`krx_members.py`):** the data site answers `LOGOUT` to anyone not logged in
-  (since 2026, every screen). The login is pykrx's: GET the login page and its iframe for a
+- **Index members (`krx_members.py`):** from 2025-12 the data site answered `LOGOUT` to anyone
+  not logged in (every screen); KRX's notice opens the statistics screens to everyone again from
+  2026-12-25 and deletes the accounts of members who never bought a data product. So every
+  request goes out without a login first; on `LOGOUT` the client logs in if `KRX_ID` / `KRX_PW`
+  are set (else `KrxLoginError(needs_login=True)`, which `all` logs and skips). The login is pykrx's: GET the login page and its iframe for a
   session cookie, POST `MDCCOMS001D1.cmd` with `mbrId` / `pw`; `CD001` = logged in, `CD011` =
   logged in elsewhere (sent again with `skipDup=Y`), `CD010` = the site wants a new password.
   Sessions last about an hour: a `LOGOUT` answer triggers one new login. One call per (index,

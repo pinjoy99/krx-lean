@@ -69,8 +69,8 @@ def select(self, data):
     return [d.symbol for d in stocks[:20]]
 ```
 
-**Index members.** With `klean update members` (a free KRX login, see
-[2. Keys and data](2-data.md#krx-member-login-optional-kospi-200--kospi-100-members)) each row
+**Index members.** With `klean update members` (no key needed, see
+[2. Keys and data](2-data.md#index-members-kospi-200--kospi-100)) each row
 also says which indices the stock was in that day, from 2014-05-02:
 
 ```python

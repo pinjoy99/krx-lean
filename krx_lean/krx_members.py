@@ -1,9 +1,11 @@
 """Index members (KOSPI 200, KOSPI 100) for each trading day, from KRX's data site.
 
 The KRX Open API has index levels but no index members. KRX's data site (data.krx.co.kr, the
-지수구성종목 screen) has them for any date from 2014-05-02, but since 2026 it answers only
-logged-in users: it needs a free KRX member account, read from ``KRX_ID`` / ``KRX_PW``
-(klean loads them from ~/.config/krx-lean.env). The login works like pykrx's.
+지수구성종목 screen) has them for any date from 2014-05-02. From December 2025 it answered only
+logged-in users; KRX's notice says its statistics screens need no login from 2026-12-25 (and
+deletes the member accounts of everyone who never bought a data product). So requests go out
+without a login first; only if the site answers LOGOUT, and ``KRX_ID`` / ``KRX_PW`` are set
+(klean loads them from ~/.config/krx-lean.env), does the client log in, the way pykrx does.
 
 Raw answers are stored losslessly as ``raw/krx_members/{INDEX}/{YYYY}/{YYYYMMDD}.csv.gz``
 (ISU_SRT_CD, ISU_ABBRV, MKTCAP, ...). A date with no answer is stored as an empty file so it
@@ -47,22 +49,26 @@ RETRY_WAITS = (10, 30, 90, 270)    # seconds before asking again after a timeout
 
 
 class KrxLoginError(Exception):
-    """The KRX site refused the login, or keeps answering LOGOUT after one."""
+    """The site wants a login and there is none (``needs_login``), the login was refused, or the
+    site keeps answering LOGOUT after one."""
+
+    def __init__(self, message: str, needs_login: bool = False):
+        super().__init__(message)
+        self.needs_login = needs_login
 
 
 def credentials_from_env() -> tuple[str, str]:
+    """(KRX_ID, KRX_PW), or ("", "") when they aren't both set."""
     user, password = os.environ.get("KRX_ID", "").strip(), os.environ.get("KRX_PW", "")
-    if not user or not password:
-        raise SystemExit("KRX_ID / KRX_PW are not set: index members need a (free) member account on "
-                         "data.krx.co.kr; put KRX_ID=... and KRX_PW=... in ~/.config/krx-lean.env")
-    return user, password
+    return (user, password) if user and password else ("", "")
 
 
 class KrxSiteClient(Client):
-    """A logged-in session on data.krx.co.kr. Logs in on the first request, and again once
-    when the site answers LOGOUT (its sessions last about an hour)."""
+    """A session on data.krx.co.kr. Asks without a login; when the site answers LOGOUT, logs in
+    (if a login is set) and asks again. A logged-in session that ends (they last about an hour)
+    is renewed the same way."""
 
-    def __init__(self, user: str, password: str, min_interval: float = 1.0, site: str = SITE):
+    def __init__(self, user: str = "", password: str = "", min_interval: float = 1.0, site: str = SITE):
         super().__init__(base_url=site, min_interval=min_interval)
         self.user, self._password = user, password
         self.session.headers["User-Agent"] = USER_AGENT
@@ -101,15 +107,18 @@ class KrxSiteClient(Client):
 
     def query(self, bld: str, **params) -> list[dict]:
         for attempt in range(2):
-            if not self.logged_in:
-                self.login()
             resp = self._post_data({"bld": bld, **params})
             if resp.text.strip() == "LOGOUT":
-                self.logged_in = False
-                if attempt == 0:
-                    log.info("krx-members: the KRX session ended, logging in again")
-                    continue
-                raise KrxLoginError("data.krx.co.kr answers LOGOUT right after a login")
+                if attempt == 1:
+                    raise KrxLoginError("data.krx.co.kr answers LOGOUT right after a login")
+                if not (self.user and self._password):
+                    raise KrxLoginError("data.krx.co.kr wants a login for index members (KRX's notice says "
+                                        "it won't from 2026-12-25): put KRX_ID=... and KRX_PW=... (a free "
+                                        "member account) in ~/.config/krx-lean.env, or try again after "
+                                        "2026-12-25", needs_login=True)
+                log.info("krx-members: data.krx.co.kr wants a login%s", " again" if self.logged_in else "")
+                self.login()
+                continue
             try:
                 data = resp.json()
             except ValueError:
