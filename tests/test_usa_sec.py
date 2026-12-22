@@ -71,6 +71,14 @@ class SecTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_similar_names(self):
+        n = lambda s: sec.norm_name(s).split()
+        self.assertTrue(sec.similar(n("The Charles Schwab Corporation"), n("SCHWAB CHARLES CORP")))
+        self.assertTrue(sec.similar(n("D.R. Horton Inc."), n("HORTON D R INC /DE/")))
+        self.assertTrue(sec.similar(n("GE Aerospace"), n("GENERAL ELECTRIC CO")))
+        self.assertFalse(sec.similar(n("iPath Series B S&P 500 VIX Short-Term Futures ETN"), n("BARCLAYS BANK PLC")))
+        self.assertFalse(sec.similar(n("First Solar Inc"), n("First Horizon Corp")))
+
     def test_names(self):
         self.assertEqual(sec.norm_name("The AES Corporation Common Stock"), "aes")
         self.assertEqual(sec.norm_name("AES CORP"), "aes")
@@ -109,7 +117,7 @@ class SecTest(unittest.TestCase):
                                                 ("20200802", "20200630", 1_250_000, False)])
         self.assertEqual(c.series["1"].on("20200501"), None)               # filed that day: known the next
         self.assertEqual(c.series["1"].on("20200502"), ("20200420", 1_300_000, False))
-        self.assertIsNone(c.series["1"].on("20211201"))                    # over 450 days old
+        self.assertIsNone(c.series["1"].on("20210910"))                    # published over 400 days before
         self.assertEqual(c.match(["BIG.B"], "", "20200101", "20201231"), ["1"])
         self.assertEqual(c.match(["XYZ"], "Small Co. Common Stock", "20200101", "20201231"), ["1"])   # former name
         self.assertEqual(c.match(["BIG"], "", "20100101", "20151231"), [])  # BIG's counts start in 2020

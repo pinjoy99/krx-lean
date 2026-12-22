@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.56 — 2026-12-22
+
+- US market caps: 0.0.55's name check for companies found by ticker only rejected GE (General
+  Electric), Charles Schwab, D.R. Horton and others that SEC names surname-first. Names now need a
+  distinctive word in common, or initials. Counts are used for 400 days after their filing (was
+  450 after their as-of date), which closes the yearly gaps of annual filers (Visa's float, SHOP, TSM).
+
 ## 0.0.55 — 2026-12-22
 
 From the first real run (65% of trading volume with a market cap; 92% of stocks' volume, the rest

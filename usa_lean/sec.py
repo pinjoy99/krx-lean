@@ -23,7 +23,7 @@ Build (``usa_lean.build`` calls ``match`` and ``SharesSeries``):
   matches the security's Alpaca name once both are normalized. A candidate must have a shares
   count published during the security's life (a reused ticker's company today has none in an
   older security's years). The best: ticker and name, then ticker, then name; then most counts.
-* **Shares on a day**: the latest count published (filed) before that day, at most 450 days old,
+* **Shares on a day**: the latest count published (filed) before that day, published at most 400 days before,
   adjusted by the security's split factors from the count's as-of date to the day, so a split
   after a filing doesn't change the market cap. Counts are known only from the day after the
   filing: no look-ahead.
@@ -52,7 +52,7 @@ SUBMISSIONS_URL = "https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submi
 CONCEPTS = (("dei", "EntityCommonStockSharesOutstanding"), ("us-gaap", "CommonStockSharesOutstanding"),
             ("us-gaap", "WeightedAverageNumberOfSharesOutstandingBasic"))
 FLOAT = "EntityPublicFloat"   # dollars: the last resort, for companies that count shares only per class
-MAX_AGE_DAYS = 450          # a count older than this (as of its date) isn't used
+MAX_AGE_DAYS = 400          # a count published longer ago than this isn't used (annual filers: ~365)
 MIN_SHARES = 1000           # smaller counts are tagging errors (thousands, or one share class's par)
 
 
@@ -209,6 +209,19 @@ def name_key(name: str) -> str:
     return norm_name(name).replace(" ", "")
 
 
+GENERIC = {"and", "of", "bank", "financial", "capital", "international", "global", "american", "national", "first",
+           "united", "energy", "resources", "technologies", "technology", "systems", "services", "industries",
+           "partners", "acquisition", "bancorp", "fund", "series", "etn", "etf", "s", "p", "a", "b"}
+
+
+def similar(a: list[str], b: list[str]) -> bool:
+    """Two normalized names share a distinctive word ('charles schwab' and SEC's 'schwab charles'),
+    or one's first word is the other's initials ('ge aerospace' and 'general electric')."""
+    if {w for w in a if len(w) > 1} - GENERIC & {w for w in b if len(w) > 1} - GENERIC:
+        return True
+    return bool(a and b) and (a[0] == "".join(w[0] for w in b) or b[0] == "".join(w[0] for w in a))
+
+
 def norm_ticker(t: str) -> str:
     return t.strip().upper().replace("-", ".")
 
@@ -220,7 +233,7 @@ class Companies:
         self.by_ticker: dict[str, set[str]] = {}
         self.by_name: dict[str, set[str]] = {}
         self.names: dict[str, str] = {}
-        self.first_words: dict[str, set[str]] = {}
+        self.words: dict[str, list[list[str]]] = {}
         self.series: dict[str, SharesSeries] = {}
         if not self.ok:
             return
@@ -236,21 +249,21 @@ class Companies:
             for n in [r["name"], *filter(None, r["former_names"].split("|"))]:
                 if name_key(n):
                     self.by_name.setdefault(name_key(n), set()).add(cik)
-                    self.first_words.setdefault(cik, set()).add(norm_name(n).split()[0])
+                    self.words.setdefault(cik, []).append(norm_name(n).split())
 
     def match(self, tickers: list[str], name: str, first: str, last: str) -> list[str]:
         """The CIKs of a security with these tickers, Alpaca name and life (YYYYMMDD), best
         first; the later ones fill days the first has no count for (a company that moved into a
         new holding company: Exxon in 2026, Disney in 2019). A company found by ticker only must
-        share the first word of its name, unless the security has no name (Barclays Bank lists
-        its ETNs' tickers)."""
+        have a name like the security's (``similar``), unless the security has no name (Barclays
+        Bank lists its ETNs' tickers)."""
         by_t = set().union(*(self.by_ticker.get(norm_ticker(t), set()) for t in tickers)) if tickers else set()
         key = name_key(name) if name else ""
         by_n = self.by_name.get(key, set()) if key else set()
-        word = norm_name(name).split()[0] if key else ""
+        words = norm_name(name).split() if key else []
         found = []
         for cik in by_t | by_n:
-            if cik in by_t and cik not in by_n and word and word not in self.first_words.get(cik, set()):
+            if cik in by_t and cik not in by_n and words and not any(similar(words, w) for w in self.words.get(cik, [])):
                 continue
             s = self.series.get(cik)
             n = s.published_between(first, last) if s else 0
@@ -292,6 +305,6 @@ class SharesSeries:
         i = bisect.bisect_right(self.avail, day) - 1
         if i < 0:
             return None
-        _, asof, value, is_float = self.points[i]
-        age = (dt.date(int(day[:4]), int(day[4:6]), int(day[6:])) - dt.date(int(asof[:4]), int(asof[4:6]), int(asof[6:]))).days
+        avail, asof, value, is_float = self.points[i]
+        age = (dt.date(int(day[:4]), int(day[4:6]), int(day[6:])) - dt.date(int(avail[:4]), int(avail[4:6]), int(avail[6:]))).days
         return (asof, value, is_float) if age <= MAX_AGE_DAYS else None
