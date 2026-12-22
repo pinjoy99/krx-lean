@@ -104,6 +104,14 @@ class UnitsTest(unittest.TestCase):
         self.assertEqual(list(values), ["FNF"])
         self.assertAlmostEqual(values["FNF"][0][1], 0.068 * 30.5)
 
+    def test_an_older_security_does_not_take_todays_asset(self):
+        old = build.Segment("PARA", "20160104", "20250806", 2000)       # Paramount, until 2025
+        new = build.Segment("PARA", "20260105", "20261221", 240)        # another company since
+        assets = {"active": [{"symbol": "PARA", "name": "Parabolic Technologies", "exchange": "NASDAQ"}], "inactive": []}
+        secs = {s.permtick: s for s in build.securities_from({"PARA": [old, new]}, assets, ["20261221"] * 20)}
+        self.assertEqual(secs["PARA"].asset["name"], "Parabolic Technologies")
+        self.assertEqual(secs["PARA.1"].asset, {})
+
     def test_event_windows(self):
         old = build.Segment("KTRA", "20160104", "20241017", 10)
         new = build.Segment("HURA", "20241018", "20250401", 10)

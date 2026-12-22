@@ -365,15 +365,15 @@ def add_names(root: Path, source: Path) -> int:
     return n
 
 
-def known_names(root: Path) -> dict[str, str]:
-    """ticker -> company name: ``extra-names.csv``, then every saved asset list, the latest last
-    (a delisted stock keeps the name it had while listed)."""
+def known_names(root: Path, assets: bool = True) -> dict[str, str]:
+    """ticker -> company name: ``extra-names.csv``, then (``assets``) every saved asset list, the
+    latest last (a delisted stock keeps the name it had while listed)."""
     names: dict[str, str] = {}
     path = extra_names_path(root)
     if path.exists():
         with open(path, encoding="utf-8", newline="") as f:
             names.update((r["ticker"], r["name"]) for r in csv.DictReader(f))
-    for p in sorted((root / "raw" / "alpaca" / "assets").glob("*.json.gz")):
+    for p in sorted((root / "raw" / "alpaca" / "assets").glob("*.json.gz")) if assets else []:
         a = read_json(p)
         for status in ("inactive", "active"):
             names.update((x["symbol"], x["name"]) for x in a.get(status, []) if x.get("name") and x.get("symbol"))

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.57 — 2026-12-22
+
+- US market caps: an older security whose ticker another company holds today took that company's
+  name and SEC match (the old Paramount, PARA.1, had Parabolic Technologies' market cap). Older
+  securities now take only their own names.
+- Partnerships' units (`LimitedPartnersCapitalAccountUnitsOutstanding`: Magellan, Energy Transfer)
+  count as shares. Needs `usa-lean sec --force` once.
+
 ## 0.0.56 — 2026-12-22
 
 - US market caps: 0.0.55's name check for companies found by ticker only rejected GE (General

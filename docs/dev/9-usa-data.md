@@ -107,7 +107,8 @@ usa-lean --root ~/usa-data lean-install --lean-data ~/usa-workspace/data
 With `SEC_USER_AGENT` set, `all` refreshes it every two weeks. What it does:
 
 - **Shares outstanding** per filing: the cover page's count (`dei:EntityCommonStockSharesOutstanding`,
-  summed over share classes), else the balance sheet's, else the weighted average, else the public
+  summed over share classes), else the balance sheet's, else a partnership's units, else the
+  weighted average, else the public
   float (`dei:EntityPublicFloat`, dollars) turned into shares at the security's close on its date:
   for companies that count shares only per class (Visa, Berkshire), a little low since the float
   leaves out insiders' shares. Kept in
@@ -124,7 +125,9 @@ With `SEC_USER_AGENT` set, `all` refreshes it every two weeks. What it does:
 - **Names of delisted stocks**: Alpaca's asset list doesn't name a delisted stock any more, and SEC
   drops its ticker, so it can only be found by name. Names come from every asset list `usa-lean`
   has saved (a stock delisted from now on keeps its name) and from `usa-lean add-names FILE`, a CSV
-  with `ticker` and `company_name` columns, such as QuoteMedia's ticker list:
+  with `ticker` and `company_name` columns, such as QuoteMedia's ticker list. An older security
+  whose ticker another company uses today (PARA.1, the old Paramount) takes only names from that
+  file, never today's company's:
   ```bash
   usa-lean --root ~/usa-data add-names ~/usa-data/raw/QUOTEMEDIA_TICKERS.csv
   ```
@@ -147,7 +150,8 @@ Limitations: a company is matched only if SEC still lists one of its tickers or 
 (delisted companies are often found by name only); ETFs and funds have no count; for ADRs, SEC
 counts are the foreign company's ordinary shares, not ADSs, so their market cap is off by the ADS
 ratio; companies with several listed share classes (GOOG, GOOGL) show the company's total market
-cap on each (as LEAN's Morningstar data does). The build log's `market_caps` tells how much of the
+cap on each (as LEAN's Morningstar data does). Banks that file with bank regulators instead of SEC (First
+Republic, Signature) have none. The build log's `market_caps` tells how much of the
 trading has one (`dollar_volume_with_cap`).
 
 ## Raw files

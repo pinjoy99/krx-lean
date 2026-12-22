@@ -370,7 +370,8 @@ def securities_from(segments: dict[str, list[Segment]], assets: dict | None, cal
             sec.permtick = ticker if i == 0 else f"{ticker}.{i}"
             listed = ticker in active if assets is not None else True
             sec.active = i == 0 and listed and sec.last >= recent
-            sec.asset = (active.get(ticker) if i == 0 else None) or inactive.get(ticker) or active.get(ticker) or {}
+            # an older security never takes the asset of the company that has its ticker today
+            sec.asset = (active.get(ticker) if i == 0 else None) or inactive.get(ticker) or {}
     return sorted(chains, key=lambda s: s.permtick)
 
 
@@ -589,6 +590,7 @@ def build(root: Path) -> dict:
     sec_rows = []
     companies = edgar.Companies(root)
     names = alpaca.known_names(root)
+    old_names = alpaca.known_names(root, assets=False)
     universe_stage = stage.parent / "usa_universe"
     universe_stage.mkdir(parents=True, exist_ok=True)
     uhandles: dict[str, io.TextIOWrapper] = {}
@@ -628,7 +630,8 @@ def build(root: Path) -> dict:
             audit.write(f"{sec.permtick},{e['type']},{e['date']},{e['cum_date']},{e['ratio']:.10g},"
                         f"{e.get('amount', '')},{e.get('applied', '')}\n")
         the_sid = sid(sec.segments[0].ticker, sec.first)
-        name = sec.asset.get("name", "") or next((names[x.ticker] for x in reversed(sec.segments) if x.ticker in names), "")
+        own = names if "." not in sec.permtick[len(sec.ticker):] else old_names     # PARA.1: not today's PARA
+        name = sec.asset.get("name", "") or next((own[x.ticker] for x in reversed(sec.segments) if x.ticker in own), "")
         kind = kind_of(sec.ticker, name)
         ciks = (companies.match([x.ticker for x in sec.segments], name, sec.first, sec.last)
                 if companies.ok and kind not in NOT_IN_COARSE else [])

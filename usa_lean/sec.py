@@ -50,6 +50,7 @@ log = logging.getLogger(__name__)
 FACTS_URL = "https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip"
 SUBMISSIONS_URL = "https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip"
 CONCEPTS = (("dei", "EntityCommonStockSharesOutstanding"), ("us-gaap", "CommonStockSharesOutstanding"),
+            ("us-gaap", "LimitedPartnersCapitalAccountUnitsOutstanding"),       # partnerships' units
             ("us-gaap", "WeightedAverageNumberOfSharesOutstandingBasic"))
 FLOAT = "EntityPublicFloat"   # dollars: the last resort, for companies that count shares only per class
 MAX_AGE_DAYS = 400          # a count published longer ago than this isn't used (annual filers: ~365)
