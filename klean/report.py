@@ -65,7 +65,8 @@ def default_description(run_dir: Path) -> str:
     parts.append(f"run {results.label(run_dir)}")
     if m.get("data_last_date"):
         d = m["data_last_date"]
-        parts.append(f"KRX data to {d[:4]}-{d[4:6]}-{d[6:]}" if len(d) == 8 else f"KRX data to {d}")
+        market = {"usa": "US"}.get(m.get("market", ""), "KRX")
+        parts.append(f"{market} data to {d[:4]}-{d[4:6]}-{d[6:]}" if len(d) == 8 else f"{market} data to {d}")
     if m.get("lean_commit"):
         parts.append(f"LEAN {m['lean_commit'][:7]}")
     return "; ".join(parts)

@@ -1,6 +1,6 @@
 # region imports
 from AlgorithmImports import *
-from usa_models import usa_benchmark, usa_market_caps
+from usa_models import set_period, usa_benchmark, usa_market_caps
 # endregion
 
 
@@ -18,8 +18,7 @@ class UsaTopMarketCapAlgorithm(QCAlgorithm):
     HOLDINGS = 20   # parameter "holdings" overrides it
 
     def initialize(self):
-        self.set_start_date(2017, 1, 1)
-        self.set_end_date(2025, 12, 31)
+        set_period(self, "2017-01-01", "2025-12-31")     # start_date / end_date parameters override it
         self.set_cash(100_000)
         self.holdings = int(self.get_parameter("holdings", str(self.HOLDINGS)))
         self.universe_settings.resolution = Resolution.DAILY

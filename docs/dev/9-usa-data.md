@@ -9,11 +9,9 @@ self.add_equity("AAPL")                                     # renames, splits, d
 self.add_universe(lambda coarse: [c.symbol for c in sorted(coarse, key=lambda c: c.dollar_volume)[-100:]])
 ```
 
-**Status: phase 1, the data pipeline.** klean doesn't know about markets yet: its templates and
-models are KRX's, and some of its messages talk about Korea. A US algorithm still runs with
-`klean backtest` (klean only starts LEAN with the workspace's data folder), as shown below.
-Coming: phase 2, fundamentals from SEC EDGAR (market cap first); then reading your own
-QuoteMedia files for history before 2016, a market setting in klean, and Alpaca paper trading
+**Status:** daily data since 2016 (phase 1), market caps from SEC EDGAR (phase 2a), and klean
+workspaces for the US market (phase 4, 0.0.59: `klean init --market usa`). Coming: more SEC
+fields, your own QuoteMedia files for history before 2016, and Alpaca paper trading
 ([8. Roadmap](8-roadmap.md)).
 
 ## Setup
@@ -43,47 +41,40 @@ QuoteMedia files for history before 2016, a market setting in klean, and Alpaca 
    one month at a time: roughly 60 requests a month of history at about 170 requests a minute,
    so **about an hour** (an estimate; the first real run will tell). A stopped run resumes at
    the first month not on disk.
-5. Copy the result into a **US workspace of its own**, separate from the KRX one. It shares the
-   LEAN build and the Python environment (paths from your KRX workspace's `klean.json`), so it
-   costs only the data:
+5. A **US workspace of its own**, separate from the KRX one. It shares the LEAN build and the
+   Python environment (paths from your KRX workspace's `klean.json`), so it costs only the data:
    ```bash
-   klean init ~/usa-workspace --lean ~/Lean --python-venv ~/.klean/py311
-   usa-lean --root ~/usa-data lean-install --lean-data ~/usa-workspace/data
+   klean init ~/usa-workspace --market usa --lean ~/Lean --python-venv ~/.klean/py311
+   cd ~/usa-workspace
+   klean install data --root ~/usa-data      # remembered: `klean update data` uses it
    ```
-   Until klean knows markets, don't run `klean install data` or `klean update data` there: they
-   are for KRX data. `klean doctor` and `klean status data` there also look for KRX data.
-6. **Daily update**: the same two commands. `all` fetches the asset list, the current month
-   (and the previous one in its first days) again, then rebuilds; about 2 minutes. Run it after
-   20:00 New York time (10:00 KST the next morning): before that, today's bar isn't final and is
-   left out.
+   A workspace made before 0.0.59 without `--market` is recognized by its US data; `klean doctor`
+   shows the market (`klean config set market usa` sets it).
+6. **Daily update**: `klean update data` in the US workspace: `usa-lean --root ~/usa-data all`
+   (the asset list, new days, SEC every two weeks when `SEC_USER_AGENT` is set, the build), then
+   the install; about 2 minutes. `klean schedule install` runs it at 18:30 New York time on
+   weekdays (Alpaca has the day's bars by then; a run before the close leaves today out).
 
-Try it without an account: `usa-lean --root ~/usa-demo demo` writes **synthetic** demo data
-(tickers DEMO1 ... DEMOE, made-up prices, marked `SYNTHETIC-DEMO-DATA.txt`) and builds it.
+Try it without an account: `klean init ~/usa-demo --market usa ...`, then `klean install data
+--demo` writes **synthetic** demo data (tickers DEMO1 ... DEMOE, made-up prices, marked
+`SYNTHETIC-DEMO-DATA.txt`), builds and installs it.
 
-### A first US backtest with klean
+### klean in a US workspace
 
 ```bash
 cd ~/usa-workspace
-klean create-project UsFirst --template empty
+klean create-project UsFirst                                      # buy and hold SPY
+klean create-project UsTop --template top-market-cap --language csharp
+klean backtest UsTop
 ```
 
-Replace `UsFirst/main.py` with a plain LEAN algorithm (no `krx_models`), e.g.:
-
-```python
-from AlgorithmImports import *
-
-class UsFirst(QCAlgorithm):
-    def initialize(self):
-        self.set_start_date(2017, 1, 1)
-        self.set_cash(100000)
-        self.spy = self.add_equity("SPY", Resolution.DAILY).symbol
-
-    def on_data(self, data):
-        if not self.portfolio.invested:
-            self.set_holdings(self.spy, 1)
-```
-
-then `klean backtest UsFirst`. Fees are LEAN's default US model (Interactive Brokers' rates).
+The templates (`buy-hold`, `top-market-cap`, `empty`; Python or C#) copy usa_lean's helpers next
+to the algorithm: `usa_models.py` or `UsaModels.cs` (`set_period`, the SPY benchmark
+`usa_benchmark` / `UsaModels.Benchmark`, market caps `usa_market_caps` / `UsaModels.MarketCaps`).
+Fees are LEAN's default US model (Interactive Brokers' rates). `klean doctor`, `klean status data`,
+the research notebook (`klean research`) and the GUI show the US data; `klean status models` /
+`update models` keep the helpers current. Live paper trading (`klean live`) is KRX-only until
+Alpaca paper trading (phase 5).
 
 ## Market caps from SEC EDGAR
 
@@ -101,7 +92,7 @@ Then:
 ```bash
 usa-lean --root ~/usa-data sec        # about 3 GB download, ~20 minutes; keeps a small extract
 usa-lean --root ~/usa-data build
-usa-lean --root ~/usa-data lean-install --lean-data ~/usa-workspace/data
+cd ~/usa-workspace && klean install data --root ~/usa-data
 ```
 
 With `SEC_USER_AGENT` set, `all` refreshes it every two weeks. What it does:

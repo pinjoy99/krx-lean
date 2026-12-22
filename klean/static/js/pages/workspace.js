@@ -1,14 +1,32 @@
 // Workspace dashboard (the landing page). Left: projects, with their backtests and live
 // paper trading deployments, and a New project form (`klean create-project`, then the new
-// project's Research dashboard, with main.py and research.ipynb side by side the first time). Right: KRX data,
+// project's Research dashboard, with main.py and research.ipynb side by side the first time). Right: the market's data,
 // setup check, settings.
 import {api, app, backtestHash, esc, liveHash, researchHash, runHash, setTitle, signClass, statVal} from "../util.js";
 
 const TEMPLATE_INFO = {
-  "buy-hold": "buy and hold one stock",
-  "top-market-cap": "every month, the largest stocks by market cap (KRX universe)",
-  "empty": "the KRX settings, no trading yet",
+  krx: {
+    "buy-hold": "buy and hold one stock",
+    "top-market-cap": "every month, the largest stocks by market cap (KRX universe)",
+    "empty": "the KRX settings, no trading yet",
+  },
+  usa: {
+    "buy-hold": "buy and hold one stock or ETF",
+    "top-market-cap": "every month, the 20 largest US companies by market cap",
+    "empty": "period, cash and benchmark, no trading yet",
+  },
 };
+
+function usaData(d) {
+  const caps = d.market_caps;
+  return `<table>
+    <tr><td>Securities</td><td class="num">${d.securities ?? "—"} <span class="muted">(map files ${d.map_files ?? "—"})</span></td></tr>
+    <tr><td>Dates</td><td class="num">${d.first_date ?? "—"} → ${d.last_date ?? "—"}</td></tr>
+    <tr><td>Traded on last date</td><td class="num">${d.active ?? "—"}</td></tr>
+    <tr><td>Factor files</td><td class="num">${d.factor_files ?? "—"}</td></tr>
+    <tr><td>Market caps</td><td class="num">${caps ? `${d.universe_files.count} days; ${caps.with_cap} of ${caps.rows} on ${caps.day}` : '<span class="muted">none — usa-lean sec</span>'}</td></tr>
+    <tr><td>Equity-usa market hours</td><td class="num">${d.market_hours?.installed ? `LEAN, ${d.market_hours.holidays} holidays` : '<span class="neg">missing</span>'}</td></tr></table>`;
+}
 
 function shortName(name) {
   return name.replace(/^(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)-\d\d_?/, "$1-$2-$3 $4:$5 ").trim();
@@ -34,19 +52,21 @@ export async function pageWorkspace() {
         : `<a href="${liveHash(p.name)}" class="muted">none yet</a>`}</td></tr>`;
   }).join("");
   const doctor = w.doctor.map(r => `<tr><td>${r.ok ? '<span class="badge ok">OK</span>' : '<span class="badge no">NO</span>'}</td><td style="overflow-wrap:normal;min-width:9em">${esc(r.item)}</td><td class="muted">${esc(r.detail)}</td></tr>`).join("");
+  const usa = w.market === "usa";
+  const info = TEMPLATE_INFO[usa ? "usa" : "krx"];
   const idx = Object.entries(d.indices || {}).map(([k, v]) => `${esc(k)} ${v.first}→${v.last}`).join(", ");
   app.innerHTML = `<div class="dashhead"><h1>Workspace</h1></div>
     <div class="cols wide-left">
       <div class="col-left">
         <details class="panel" id="newproj" ${w.projects.length ? "" : "open"}><summary><h2>New project</h2></summary>
-          <p class="muted small">Creates the strategy (<code>main.py</code>, or <code>Main.cs</code> in C#) from a template, the KRX models and
+          <p class="muted small">Creates the strategy (<code>main.py</code>, or <code>Main.cs</code> in C#) from a template, the ${usa ? "US helpers (usa_models)" : "KRX models"} and
             a research notebook (<code>research.ipynb</code>), then opens them in the project's Research dashboard.</p>
           <div class="grid2">
             <label class="field">Name<input type="text" id="pname" placeholder="e.g. Momentum" autocomplete="off"></label>
             <label class="field">Language<select id="plang"><option value="python">Python</option><option value="csharp">C#</option></select></label>
           </div>
           <label class="field">Template<select id="ptmpl">${w.templates.map(t =>
-            `<option value="${esc(t)}">${esc(t)}${TEMPLATE_INFO[t] ? " — " + esc(TEMPLATE_INFO[t]) : ""}</option>`).join("")}</select></label>
+            `<option value="${esc(t)}">${esc(t)}${info[t] ? " — " + esc(info[t]) : ""}</option>`).join("")}</select></label>
           <div class="row"><button id="pcreate">Create project</button><span id="pstate" class="muted"></span></div>
         </details>
         <div class="panel"><div class="row" style="justify-content:space-between"><h2>Projects</h2>
@@ -56,7 +76,7 @@ export async function pageWorkspace() {
           : `<p class="muted">No projects yet: create one with <b>New project</b> above.</p>`}</div>
       </div>
       <div class="col-right">
-        <div class="panel"><h2>KRX data</h2>${d.error ? `<div class="err">${esc(d.error)}</div>` : `<table>
+        <div class="panel"><h2>${usa ? "US" : "KRX"} data</h2>${d.error ? `<div class="err">${esc(d.error)}</div>` : usa ? usaData(d) : `<table>
           <tr><td>Securities</td><td class="num">${d.securities ?? "—"}</td></tr>
           <tr><td>Dates</td><td class="num">${d.first_date ?? "—"} → ${d.last_date ?? "—"}</td></tr>
           <tr><td>Active on last date</td><td class="num">${d.active ?? "—"} ${d.active_by_market ? `<span class="muted">(${Object.entries(d.active_by_market).map(([k, v]) => esc(k) + " " + v).join(", ")})</span>` : ""}</td></tr>

@@ -55,7 +55,7 @@ from pathlib import Path
 from klean import __version__, projects, results
 from klean.backtest import backtest
 from klean.workspace import (LEAN_COMMIT, LEAN_CONFIG_DIRS, LEAN_OPTIONAL_FILES, LEAN_REPO, PYTHON_PACKAGES,
-                             WORKSPACE_KEYS, KleanError, REPO_ROOT, Workspace, check, dotnet, find_python_dll,
+                             CONFIG_NAME, MARKETS, WORKSPACE_KEYS, KleanError, REPO_ROOT, Workspace, check, dotnet, find_python_dll,
                              git_commit, run, venv_python)
 
 
@@ -139,7 +139,12 @@ def cmd_init(args) -> None:
     if not (lean / "Data" / "market-hours").is_dir():
         raise KleanError(f"{lean} doesn't look like a LEAN clone (no Data/market-hours)")
     root.mkdir(parents=True, exist_ok=True)
-    ws = Workspace(root=root, lean_root=str(lean))
+    if (root / CONFIG_NAME).exists():
+        old = Workspace.load(root)
+        if old.root == root and old.market != args.market and any(old.equity.glob("daily/*.zip")):
+            raise KleanError(f"{root} is a {old.market_name} workspace with data; a {args.market} workspace "
+                             "needs its own folder")
+    ws = Workspace(root=root, lean_root=str(lean), market=args.market)
     if args.python_venv:
         ws.python_venv = str(Path(args.python_venv).expanduser().resolve())
         ws.python_dll = find_python_dll(str(venv_python(ws.python_venv)))
@@ -155,9 +160,12 @@ def cmd_init(args) -> None:
                 (ws.data / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(lean / "Data" / rel, ws.data / rel)
     ws.save()
-    print(f"workspace {root}: klean.json, data/ ({'LEAN Data incl. sample data' if args.sample_data else 'LEAN config files'})")
+    print(f"workspace {root} ({ws.market_name} market): klean.json, data/ "
+          f"({'LEAN Data incl. sample data' if args.sample_data else 'LEAN config files'})")
     if args.data_zip:
         install_data(ws, zip_path=Path(args.data_zip))
+    elif ws.market == "usa":
+        print("Next: klean install data --root ~/usa-data (built by `usa-lean all`), or --demo to try it")
     else:
         print("Next: klean install data lean.zip")
 
@@ -174,6 +182,17 @@ def install_data(ws: Workspace, zip_path: Path | None = None, root: Path | None 
 def _install_data(ws: Workspace, zip_path: Path | None = None, root: Path | None = None) -> None:
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))   # krx_lean from the clone; it needn't be installed
+    if ws.market == "usa":
+        if zip_path:
+            raise KleanError("a US workspace installs from a usa_lean data root: klean install data --root ~/usa-data")
+        from usa_lean import install as usa_install
+        try:
+            usa_install.install(root, ws.data)
+        except SystemExit as e:                  # "run `usa-lean build` first"
+            raise KleanError(str(e)) from None
+        ws.data_root = str(root.resolve())
+        ws.save()
+        return
     from krx_lean import lean_install
     if zip_path:
         with zipfile.ZipFile(zip_path) as z:
@@ -199,7 +218,7 @@ def cmd_data_install(args) -> None:
     if sum(map(bool, (args.zip, args.root, args.demo))) != 1:
         raise KleanError("give one of: a lean.zip, --root <krx-lean data root>, or --demo (synthetic data)")
     if args.demo:
-        install_demo(ws)
+        install_usa_demo(ws) if ws.market == "usa" else install_demo(ws)
         return
     if results.is_demo_data(ws):
         raise KleanError(f"{ws.root} holds SYNTHETIC demo data; install real data into a new workspace "
@@ -237,6 +256,29 @@ def install_demo(ws: Workspace) -> None:
           "Every folder is marked SYNTHETIC-DEMO-DATA.txt; runs, reports and the GUI say so.")
 
 
+def install_usa_demo(ws: Workspace) -> None:
+    """usa_lean's synthetic demo (usa_lean/demo.py), built and installed."""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    import tempfile
+    from usa_lean import build as usa_build, demo as usa_demo, install as usa_install
+    if any((ws.equity / "daily").glob("*.zip")) and not results.is_demo_data(ws):
+        raise KleanError(f"{ws.root} already has real US data; put the synthetic demo data in its own "
+                         "workspace (klean init ~/usa-demo --market usa ...)")
+    print(f"*** {results.DEMO_BANNER} ***")
+    with tempfile.TemporaryDirectory(prefix="klean-usa-demo-") as tmp:
+        info = usa_demo.generate(Path(tmp))
+        usa_build.build(Path(tmp))
+        from klean import locks
+        with locks.hold(locks.data_lock(ws.root), "installing demo data"):
+            usa_install.install(Path(tmp), ws.data)
+    st = results.data_status(ws)
+    print(f"synthetic US demo data installed: {st['securities']} made-up securities (DEMO1…, the ETF DEMOE), "
+          f"{st.get('first_date', '?')} → {st.get('last_date', '?')}, {info['bars']} daily bars, with a rename, "
+          "splits, dividends, a delisting and market caps.\nEvery folder is marked SYNTHETIC-DEMO-DATA.txt; "
+          "runs, reports and the GUI say so.")
+
+
 def cmd_data_status(args) -> None:
     st = results.data_status(Workspace.load(Path.cwd()))
     if args.json:
@@ -244,6 +286,9 @@ def cmd_data_status(args) -> None:
         return
     if st.get("synthetic_demo_data"):
         print(f"*** {results.DEMO_BANNER} ***")
+    if st.get("market") == "usa":
+        print_usa_status(st)
+        return
     print(f"KRX data in {st['folder']}")
     print(f"  securities          {st['securities']}")
     if "last_date" in st:
@@ -271,7 +316,8 @@ def cmd_schedule(args) -> int:
     from klean import schedule
     ws = Workspace.load(Path.cwd())
     if args.schedule_cmd == "install":
-        jobs = tuple(j for j in ("data", "kis") if not getattr(args, f"no_{j}"))
+        skip = {"data", "usa-data"} if args.no_data else set()
+        jobs = tuple(j for j in schedule.jobs_for(ws) if j not in skip and not (j == "kis" and args.no_kis))
         schedule.install(ws, jobs)
     elif args.schedule_cmd == "remove":
         schedule.remove(ws)
@@ -447,14 +493,18 @@ def cmd_config(args) -> int:
             if not (lean / "Data" / "market-hours").is_dir():
                 raise KleanError(f"{lean} doesn't look like a LEAN clone")
             ws.lean_root = str(lean)
+        elif key == "market":
+            if args.value not in MARKETS:
+                raise KleanError(f"market is one of {', '.join(MARKETS)}")
+            ws.market = args.value
         elif key in WORKSPACE_KEYS:
             setattr(ws, key, args.value)
         else:
             ws.lean_config[key] = args.value   # passed to LEAN on every backtest
     else:  # unset
         if key in WORKSPACE_KEYS:
-            if key == "lean_root":
-                raise KleanError("lean_root can't be unset")
+            if key in ("lean_root", "market"):
+                raise KleanError(f"{key} can't be unset")
             setattr(ws, key, "")
         elif ws.lean_config.pop(key, None) is None:
             raise KleanError(f"{key} isn't set")
@@ -515,10 +565,10 @@ def cmd_backtest(args) -> int:
     demo = results.is_demo_data(ws)
     if demo:
         print(f"*** {results.DEMO_BANNER} ***", flush=True)
-    if project.is_dir() and projects.models_state(project) == "differs":
-        copy, _ = projects.models_copy(project)
-        print(f"note: {project.name}/{copy.name} differs from krx-lean's current KRX models (older tax/tick "
-              f"rules, or your own edits). `klean update models {project.name}` replaces it.", flush=True)
+    if project.is_dir() and projects.models_state(project, ws.market) == "differs":
+        copy, _ = projects.models_copy(project, ws.market)
+        print(f"note: {project.name}/{copy.name} differs from krx-lean's current {ws.market_name} models (older "
+              f"rules or fixes, or your own edits). `klean update models {project.name}` replaces it.", flush=True)
     result = backtest(ws, project, dict(args.parameter or []), extra_config=dict(args.extra_config or []),
                       output=Path(args.output) if args.output else None, backtest_name=args.backtest_name or "",
                       build_config=args.build_config, timeout=args.timeout)
@@ -558,6 +608,22 @@ def cmd_gui(args) -> int:
     return 0
 
 
+def print_usa_status(st: dict) -> None:
+    print(f"US data in {st['folder']}")
+    print(f"  securities          {st['securities']} (map files {st['map_files']}, factor files {st['factor_files']})")
+    if "last_date" in st:
+        print(f"  dates               {st['first_date']} → {st['last_date']} ({st['coarse_days']} trading days)")
+        print(f"  traded on last date {st['active']}")
+    if "universe_files" in st:
+        u, c = st["universe_files"], st["market_caps"]
+        print(f"  market cap files    {u['count']} ({u['first']} → {u['last']}); on {c['day']}: "
+              f"{c['with_cap']} of {c['rows']} with a market cap")
+    else:
+        print("  market cap files    none (`usa-lean sec`, then `klean update data`)")
+    mh = st.get("market_hours", {})
+    print(f"  Equity-usa hours    {'LEAN, ' + str(mh['holidays']) + ' holidays' if mh.get('installed') else 'MISSING'}")
+
+
 def load_env_file(path: Path) -> list[str]:
     """Set KEY=VALUE lines of ``path`` as environment variables unless they are already set.
     Returns the names set (never the values)."""
@@ -581,7 +647,8 @@ def _update_setup(args) -> tuple:
         raise KleanError(f"{ws.root} holds SYNTHETIC demo data: nothing to update (real data goes in its own workspace)")
     root = Path(args.root).expanduser() if args.root else Path(ws.data_root) if ws.data_root else None
     if root is None:
-        raise KleanError("no data root known for this workspace: `klean update data --root ~/krx-data` "
+        example = "~/usa-data" if ws.market == "usa" else "~/krx-data"
+        raise KleanError(f"no data root known for this workspace: `klean update data --root {example}` "
                          "(remembered afterwards)")
     env_file = Path(args.env_file).expanduser()
     if env_file.is_file():
@@ -597,6 +664,8 @@ def cmd_update_members(args) -> int:
     """KOSPI 200 / KOSPI 100 members for every trading day since 2014-05-02 (the first run takes about
     two hours; later ones fetch only new days), then rebuild the universe files and install them."""
     ws, root, env_file = _update_setup(args)
+    if ws.market != "krx":
+        raise KleanError("KOSPI 200 / KOSPI 100 members are KRX data; this is a US workspace")
     from krx_lean import cli as pipeline
     print(f"klean: krx-lean --root {root} krx-members (one request a second; stop with Ctrl-C and run it "
           "again to continue)", flush=True)
@@ -608,8 +677,11 @@ def cmd_update_members(args) -> int:
 
 
 def cmd_update(args) -> int:
-    """The daily routine in one command: `krx-lean --root R all`, then `klean install data --root R`."""
+    """The daily routine in one command: `krx-lean --root R all` (a US workspace: `usa-lean --root R
+    all`), then `klean install data --root R`."""
     ws, root, env_file = _update_setup(args)
+    if ws.market == "usa":
+        return update_usa(ws, root, env_file)
     from krx_lean import cli as pipeline
     print(f"klean: krx-lean --root {root} all", flush=True)
     try:
@@ -639,6 +711,9 @@ def cmd_live(args) -> int:
     if args.live_cmd == "kiwoom-check":
         return cmd_kiwoom_check(args)
     ws = Workspace.load(Path.cwd())
+    if ws.market != "krx":
+        raise KleanError(f"live paper trading is KRX-only so far; this is a {ws.market_name} workspace "
+                         "(US paper trading through Alpaca comes later: docs/dev/8-roadmap.md)")
     if args.live_cmd == "deploy":
         project = ws.root / args.project
         params = dict(args.parameter or [])
@@ -783,12 +858,35 @@ def cmd_kiwoom_check(args) -> int:
     return 0
 
 
+def update_usa(ws: Workspace, root: Path, env_file: Path) -> int:
+    """`usa-lean --root R all` (Alpaca: new days; SEC: every two weeks when SEC_USER_AGENT is set;
+    build), then install into the workspace. No live deployments: US paper trading comes later."""
+    from usa_lean import cli as usa_pipeline
+    missing = [k for k in ("ALPACA_PAPER_KEY_ID", "ALPACA_PAPER_SECRET_KEY") if not os.environ.get(k)]
+    if missing:
+        raise KleanError(f"{', '.join(missing)} not set: export them, or put them in {env_file} "
+                         "(an Alpaca paper account's keys; docs/dev/9-usa-data.md)")
+    if not os.environ.get("SEC_USER_AGENT"):
+        print("klean: SEC_USER_AGENT is not set: market caps are not refreshed (docs/dev/9-usa-data.md)")
+    print(f"klean: usa-lean --root {root} all", flush=True)
+    code = usa_pipeline.main(["--root", str(root), "all"])
+    if not (root / "lean" / "equity" / "usa" / "daily").is_dir():
+        raise KleanError(f"nothing built in {root} (see the messages above)")
+    install_data(ws, root=root)
+    st = results.data_status(ws)
+    print(f"klean: workspace data now {st.get('first_date', '?')} → {st.get('last_date', '?')}, "
+          f"{st['securities']} securities" + ("" if code == 0 else
+          "  (the download stopped early: run `klean update data` again to continue)"))
+    return code
+
+
 def cmd_models(args) -> int:
     ws = Workspace.load(Path.cwd())
     if args.models_cmd == "status":
-        rows = [[p.name, projects.language_of(p), projects.models_copy(p)[0].name, projects.models_state(p)]
-                for p in projects.list_projects(ws)]
-        print(results.format_table(["project", "language", "file", "KRX models"], rows) if rows else "no projects")
+        rows = [[p.name, projects.language_of(p), projects.models_copy(p, ws.market)[0].name,
+                 projects.models_state(p, ws.market)] for p in projects.list_projects(ws)]
+        print(results.format_table(["project", "language", "file", f"{ws.market_name} models"], rows)
+              if rows else "no projects")
         if any(r[3] == "differs" for r in rows):
             print("\n'differs': krx-lean's models changed after the project was created (tax rates, tick sizes, "
                   "fixes), or you edited the copy.\n`klean update models NAME` replaces it and keeps yours as *.bak.")
@@ -799,9 +897,9 @@ def cmd_models(args) -> int:
     for name in names:
         project = ws.root / name
         projects.language_of(project)
-        before = projects.models_state(project)
-        backup = projects.update_models(project)
-        copy = projects.models_copy(project)[0]
+        before = projects.models_state(project, ws.market)
+        backup = projects.update_models(project, ws.market)
+        copy = projects.models_copy(project, ws.market)[0]
         print(f"{name}: {copy.name} " + ("already current" if before == "current" else
               "updated" + (f" (previous copy kept as {backup.name})" if backup else "")))
     return 0
@@ -965,6 +1063,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("init", help="create a workspace (klean.json + data/)")
     s.add_argument("dir", nargs="?", default=".")
     s.add_argument("--lean", required=True, help="the LEAN clone built with `klean install lean`")
+    s.add_argument("--market", choices=MARKETS, default="krx",
+                   help="krx (default): Korean stocks from krx-lean; usa: US stocks and ETFs from usa-lean")
     s.add_argument("--python-venv", help="Python 3.11 env (from `klean install python`) for Python projects")
     s.add_argument("--data-zip", help="also install this lean.zip")
     s.add_argument("--sample-data", action="store_true", help="also copy LEAN's sample data (US equities etc.)")

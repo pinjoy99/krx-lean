@@ -25,7 +25,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 # klean's own settings in klean.json; any other `klean config` key is a LEAN config key.
-WORKSPACE_KEYS = ("lean_root", "python_venv", "python_dll", "data_root")
+WORKSPACE_KEYS = ("lean_root", "python_venv", "python_dll", "data_root", "market")
+# A workspace holds one market's data: "krx" (krx_lean) or "usa" (usa_lean, US stocks and ETFs).
+MARKETS = ("krx", "usa")
+MARKET_NAMES = {"krx": "KRX", "usa": "US"}
 
 
 class KleanError(Exception):
@@ -42,6 +45,16 @@ class Workspace:
     data_root: str = ""
     # LEAN config keys applied to every backtest of this workspace (like the LEAN CLI's lean.json)
     lean_config: dict = field(default_factory=dict)
+    market: str = "krx"
+
+    @property
+    def market_name(self) -> str:
+        return MARKET_NAMES.get(self.market, self.market)
+
+    @property
+    def equity(self) -> Path:
+        """The market's LEAN equity folder: data/equity/krx or data/equity/usa."""
+        return self.data / "equity" / self.market
 
     @property
     def data(self) -> Path:
@@ -63,9 +76,21 @@ class Workspace:
         for d in (start, *start.parents):
             if (d / CONFIG_NAME).exists():
                 cfg = json.loads((d / CONFIG_NAME).read_text(encoding="utf-8"))
-                return cls(root=d, **{k: cfg.get(k, "") for k in WORKSPACE_KEYS},
-                           lean_config=dict(cfg.get("lean_config") or {}))
+                market = cfg.get("market") or guess_market(d / "data")
+                if market not in MARKETS:
+                    raise KleanError(f"{d / CONFIG_NAME}: unknown market {market!r} ({' or '.join(MARKETS)})")
+                return cls(root=d, **{k: cfg.get(k, "") for k in WORKSPACE_KEYS if k != "market"},
+                           lean_config=dict(cfg.get("lean_config") or {}), market=market)
         raise KleanError(f"no {CONFIG_NAME} in {start} or its parents: run `klean init` first")
+
+
+def guess_market(data: Path) -> str:
+    """For a klean.json written before klean 0.0.59 (no "market"): "usa" if the workspace holds
+    usa_lean's data (its universe files; LEAN's own sample data has US daily files too) and no KRX
+    data, else "krx"."""
+    krx = data / "equity" / "krx" / "daily"
+    usa = data / "equity" / "usa" / "universe"
+    return "usa" if usa.is_dir() and any(usa.glob("*.zip")) and not (krx.is_dir() and any(krx.glob("*.zip"))) else "krx"
 
 
 def dotnet() -> str:
@@ -116,8 +141,42 @@ def check(ws: Workspace | None) -> list[tuple[str, bool, str]]:
     rows.append(("workspace", True, str(ws.root)))
     launcher = ws.launcher_dir / "QuantConnect.Lean.Launcher.dll"
     rows.append(("LEAN build", launcher.exists(), str(launcher)))
+    rows.append(("market", True, f"{ws.market_name} ({ws.market})"))
     for name in LEAN_CONFIG_DIRS:
         rows.append((f"data/{name}", (ws.data / name).is_dir(), str(ws.data / name)))
+    rows += usa_rows(ws) if ws.market == "usa" else krx_rows(ws)
+    rows += python_rows(ws)
+    return rows
+
+
+def usa_rows(ws: Workspace) -> list[tuple[str, bool, str]]:
+    """`klean doctor` lines for a US workspace (usa_lean's data)."""
+    usa = ws.equity
+    n = len(list((usa / "daily").glob("*.zip")))
+    demo = (usa / "SYNTHETIC-DEMO-DATA.txt").exists()
+    rows = [("US daily data", n > 0, f"{n} securities" + (" (SYNTHETIC DEMO DATA, not real)" if demo else "")
+             if n else "none: `klean install data --root ~/usa-data` (after `usa-lean all`), or --demo")]
+    maps = len(list((usa / "map_files").glob("*.csv")))
+    rows.append(("US map files (renames)", maps > 0 or n == 0, f"{maps}"))
+    coarse = sorted((usa / "fundamental" / "coarse").glob("*.csv"))
+    rows.append(("US coarse universe", bool(coarse) or n == 0,
+                 f"{len(coarse)} days ({coarse[0].stem} → {coarse[-1].stem})" if coarse else "none"))
+    caps = sorted((usa / "universe").glob("*.zip"))
+    rows.append(("US market caps (universe files)", True,
+                 f"{len(caps)} days ({caps[0].stem} → {caps[-1].stem})" if caps else
+                 "none: only the top-market-cap template needs them (`usa-lean sec`, then `klean update data`)"))
+    bench = "demoe" if demo else "spy"
+    has = (usa / "daily" / f"{bench}.zip").exists()
+    rows.append((f"{bench.upper()} (benchmark)", has or n == 0, str(usa / "daily" / f"{bench}.zip") if has else
+                 "missing: every US template uses it"))
+    mhdb = ws.data / "market-hours" / "market-hours-database.json"
+    ok = mhdb.exists() and "Equity-usa-[*]" in mhdb.read_text(encoding="utf-8")
+    rows.append(("Equity-usa market hours", ok, "LEAN's own" if ok else f"missing in {mhdb} (`klean init` copies LEAN's)"))
+    return rows
+
+
+def krx_rows(ws: Workspace) -> list[tuple[str, bool, str]]:
+    rows = []
     mhdb = ws.data / "market-hours" / "market-hours-database.json"
     has_krx = mhdb.exists() and "Equity-krx-[*]" in mhdb.read_text(encoding="utf-8")
     rows.append(("Equity-krx market hours", has_krx, "present" if has_krx else "run `klean install data`"))
@@ -128,6 +187,11 @@ def check(ws: Workspace | None) -> list[tuple[str, bool, str]]:
     rows.append(("KOSPI 200 index (benchmark)", k200.exists(),
                  str(k200) if k200.exists() else "missing: every template uses it; `krx-lean krx-index` "
                  "(needs a KRX key) + `klean install data`, or try `klean install data --demo` in a new workspace"))
+    return rows
+
+
+def python_rows(ws: Workspace) -> list[tuple[str, bool, str]]:
+    rows = []
     if ws.python_venv:
         py = venv_python(ws.python_venv)
         ok = py.exists() and subprocess.run([str(py), "-c", "import sys, pandas, numpy; "

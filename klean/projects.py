@@ -1,5 +1,5 @@
-"""`klean create-project`: a Python or C# project folder in the LEAN CLI's layout, with the KRX
-models next to the algorithm and a starter research notebook (research.ipynb)."""
+"""`klean create-project`: a Python or C# project folder in the LEAN CLI's layout, with its
+market's models (KRX, or usa_lean's US helpers) next to the algorithm and a starter research notebook (research.ipynb)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,99 @@ CS_MODELS = REPO_ROOT / "examples" / "KrxModels.cs"
 PY_TOP_MARKET_CAP = REPO_ROOT / "examples" / "python" / "krx_top_market_cap" / "main.py"
 CS_TOP_MARKET_CAP = REPO_ROOT / "examples" / "KrxTopMarketCapAlgorithm.cs"
 TEMPLATES = ("buy-hold", "top-market-cap", "empty")
+# A US workspace (market "usa"): usa_lean's helpers and examples.
+USA_PY_MODELS = REPO_ROOT / "examples" / "python" / "usa_models.py"
+USA_CS_MODELS = REPO_ROOT / "examples" / "UsaModels.cs"
+USA_PY_TOP_MARKET_CAP = REPO_ROOT / "examples" / "python" / "usa_top_market_cap" / "main.py"
+USA_CS_TOP_MARKET_CAP = REPO_ROOT / "examples" / "UsaTopMarketCapAlgorithm.cs"
+MODELS = {"krx": (PY_MODELS, CS_MODELS), "usa": (USA_PY_MODELS, USA_CS_MODELS)}
+
+USA_PY_TEMPLATE = '''# region imports
+from AlgorithmImports import *
+from usa_models import set_period, usa_benchmark
+# endregion
+
+
+class {cls}(QCAlgorithm):
+    """US strategy template (klean): buy and hold one stock or ETF, with LEAN's US equity fees.
+    The ticker is the parameter "ticker" (default {ticker}{ticker_note})."""
+
+    def initialize(self):
+        set_period(self, "2024-01-02")       # start_date / end_date parameters override it
+        self.set_cash(100_000)
+        self.set_benchmark(usa_benchmark("{bench}"))
+        ticker = self.get_parameter("ticker", "{ticker}")
+        self.stock = self.add_equity(ticker, Resolution.DAILY).symbol
+
+    def on_data(self, data: Slice):
+        if not self.portfolio.invested and data.contains_key(self.stock):
+            self.set_holdings(self.stock, 0.99)
+'''
+
+USA_PY_EMPTY = '''# region imports
+from AlgorithmImports import *
+from usa_models import set_period, usa_benchmark
+# endregion
+
+
+class {cls}(QCAlgorithm):
+    """US strategy (klean, empty template): period, cash and benchmark, no trading yet."""
+
+    def initialize(self):
+        set_period(self, "2024-01-02")       # start_date / end_date parameters override it
+        self.set_cash(100_000)
+        self.set_benchmark(usa_benchmark("{bench}"))
+
+    def on_data(self, data: Slice):
+        pass
+'''
+
+USA_CS_TEMPLATE = '''using QuantConnect.Data;
+
+namespace QuantConnect.Algorithm.CSharp
+{{
+    /// <summary>US strategy template (klean): buy and hold one stock or ETF, with LEAN's US equity fees.
+    /// The ticker is the parameter "ticker" (default {ticker}{ticker_note}).</summary>
+    public class {cls} : QCAlgorithm
+    {{
+        private Symbol _stock;
+
+        public override void Initialize()
+        {{
+            UsaModels.SetPeriod(this, "2024-01-02");   // start_date / end_date parameters override it
+            SetCash(100_000);
+            SetBenchmark(UsaModels.Benchmark("{bench}"));
+            _stock = AddEquity(GetParameter("ticker", "{ticker}"), Resolution.Daily).Symbol;
+        }}
+
+        public override void OnData(Slice slice)
+        {{
+            if (!Portfolio.Invested && slice.ContainsKey(_stock)) SetHoldings(_stock, 0.99m);
+        }}
+    }}
+}}
+'''
+
+USA_CS_EMPTY = '''using QuantConnect.Data;
+
+namespace QuantConnect.Algorithm.CSharp
+{{
+    /// <summary>US strategy (klean, empty template): period, cash and benchmark, no trading yet.</summary>
+    public class {cls} : QCAlgorithm
+    {{
+        public override void Initialize()
+        {{
+            UsaModels.SetPeriod(this, "2024-01-02");   // start_date / end_date parameters override it
+            SetCash(100_000);
+            SetBenchmark(UsaModels.Benchmark("{bench}"));
+        }}
+
+        public override void OnData(Slice slice)
+        {{
+        }}
+    }}
+}}
+'''
 
 PY_TEMPLATE = '''# region imports
 from AlgorithmImports import *
@@ -181,6 +274,8 @@ def create(ws: Workspace, name: str, language: str, template: str = "buy-hold") 
     if project.exists():
         raise KleanError(f"{project} already exists")
     cls = class_name(Path(name).name)
+    if ws.market == "usa":
+        return _create_usa(ws, project, cls, language, template)
     demo = (ws.data / "equity" / "krx" / "SYNTHETIC-DEMO-DATA.txt").exists()
     fmt = {"cls": cls, "code": "D00010" if demo else "005930",
            "code_note": ", a SYNTHETIC demo stock" if demo else ", Samsung Electronics"}
@@ -197,6 +292,29 @@ def create(ws: Workspace, name: str, language: str, template: str = "buy-hold") 
         shutil.copy(CS_MODELS, project / "KrxModels.cs")
         (project / f"{cls}.csproj").write_text(CSPROJ_TEMPLATE.format(lean_bin=ws.launcher_dir), encoding="utf-8")
     from klean import research          # (research imports this module)
+    research.ensure_notebook(ws, project)
+    return project
+
+
+def _create_usa(ws: Workspace, project: Path, cls: str, language: str, template: str) -> Path:
+    demo = (ws.equity / "SYNTHETIC-DEMO-DATA.txt").exists()
+    bench = "DEMOE" if demo else "SPY"          # the demo has no SPY: its made-up total market ETF
+    fmt = {"cls": cls, "bench": bench, "ticker": "DEMO1" if demo else "SPY",
+           "ticker_note": ", a SYNTHETIC demo stock" if demo else ", the S&P 500 ETF"}
+    py_models, cs_models = MODELS["usa"]
+    project.mkdir(parents=True)
+    if language == "python":
+        main = {"buy-hold": USA_PY_TEMPLATE.format(**fmt), "empty": USA_PY_EMPTY.format(**fmt),
+                "top-market-cap": USA_PY_TOP_MARKET_CAP.read_text(encoding="utf-8")}[template]
+        (project / "main.py").write_text(main.replace('"benchmark", "SPY"', f'"benchmark", "{bench}"'), encoding="utf-8")
+        shutil.copy(py_models, project / py_models.name)
+    else:
+        main = {"buy-hold": USA_CS_TEMPLATE.format(**fmt), "empty": USA_CS_EMPTY.format(**fmt),
+                "top-market-cap": USA_CS_TOP_MARKET_CAP.read_text(encoding="utf-8")}[template]
+        (project / "Main.cs").write_text(main.replace('"benchmark", "SPY"', f'"benchmark", "{bench}"'), encoding="utf-8")
+        shutil.copy(cs_models, project / cs_models.name)
+        (project / f"{cls}.csproj").write_text(CSPROJ_TEMPLATE.format(lean_bin=ws.launcher_dir), encoding="utf-8")
+    from klean import research
     research.ensure_notebook(ws, project)
     return project
 
@@ -234,27 +352,37 @@ def list_projects(ws: Workspace) -> list[Path]:
     return out
 
 
-def models_copy(project: Path) -> tuple[Path, Path]:
-    """(the project's copy of the KRX models, krx-lean's current file)."""
-    if language_of(project) == "python":
-        return project / PY_MODELS.name, PY_MODELS
-    return project / CS_MODELS.name, CS_MODELS
+def project_market(project: Path, default: str = "") -> str:
+    """"usa" if the project has the US helpers, "krx" if it has the KRX models, else ``default``
+    (the workspace's market; "krx" if not given)."""
+    for market, files in MODELS.items():
+        if any((project / f.name).exists() for f in files):
+            return market
+    return default or "krx"
 
 
-def models_state(project: Path) -> str:
+def models_copy(project: Path, market: str = "") -> tuple[Path, Path]:
+    """(the project's copy of its market's models: krx_models.py / KrxModels.cs, or usa_models.py /
+    UsaModels.cs; krx-lean's current file)."""
+    py, cs = MODELS[project_market(project, market)]
+    source = py if language_of(project) == "python" else cs
+    return project / source.name, source
+
+
+def models_state(project: Path, market: str = "") -> str:
     """"current", "differs" (krx-lean's models changed since the project was created, or the
     copy was edited) or "missing"."""
-    copy, source = models_copy(project)
+    copy, source = models_copy(project, market)
     if not copy.exists():
         return "missing"
     return "current" if copy.read_bytes() == source.read_bytes() else "differs"
 
 
-def update_models(project: Path) -> Path | None:
+def update_models(project: Path, market: str = "") -> Path | None:
     """Replace the project's copy with krx-lean's current models; the old copy is kept as
     ``<name>.bak``. Returns the backup path, or None if the copy was already current."""
-    copy, source = models_copy(project)
-    if models_state(project) == "current":
+    copy, source = models_copy(project, market)
+    if models_state(project, market) == "current":
         return None
     backup = None
     if copy.exists():
@@ -267,10 +395,10 @@ def update_models(project: Path) -> Path | None:
 def models_row(ws: Workspace) -> tuple[str, bool, str]:
     """A `klean doctor` line: projects whose copy of the KRX models isn't krx-lean's current one.
     Informational (old tax/tick rules, or your own edits): it never fails the check."""
-    stale = [p.name for p in list_projects(ws) if models_state(p) == "differs"]
+    stale = [p.name for p in list_projects(ws) if models_state(p, ws.market) == "differs"]
     if not stale:
-        return ("KRX models in projects", True, "all current")
-    return ("KRX models in projects", True, f"note: {', '.join(stale)} differ from krx-lean's current models "
+        return (f"{ws.market_name} models in projects", True, "all current")
+    return (f"{ws.market_name} models in projects", True, f"note: {', '.join(stale)} differ from krx-lean's current models "
             "(`klean status models`, `klean update models NAME`)")
 
 

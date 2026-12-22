@@ -64,7 +64,9 @@ One tool for both markets ("Option 3"): US data in its own pipeline, `usa_lean`,
    `fundamental-data-provider` so LEAN's own `Fundamental` objects answer them.
 3. History before 2016 from your own QuoteMedia files (Nasdaq Data Link), optional, with a
    warning that older failed companies are missing; an overlap check against Alpaca.
-4. klean knows markets: a market per workspace or project, US templates, `ulean` as a name.
+4. ✅ 0.0.59: klean knows markets: a market per workspace (`klean init --market usa`), US
+   templates and helpers in Python and C# (`usa_models.py`, `UsaModels.cs`), doctor, status,
+   daily update and schedule, research notebook and GUI. Later perhaps `ulean` as a name.
 5. Alpaca paper trading (LEAN's Alpaca brokerage); IBKR paper later (LEAN's built-in support).
 6. Mixed KRX + US portfolios (USD/KRW).
 

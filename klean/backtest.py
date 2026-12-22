@@ -244,7 +244,7 @@ def run_once(ws: Workspace, project: Path, language: str, location: Path, cls: s
         marker.unlink(missing_ok=True)
     finished = dt.datetime.now(dt.timezone.utc)
     error = f"timed out after {timeout:g} s (--timeout)" if timed_out else results.run_error(results_dir)
-    models = projects.models_state(project)
+    models = projects.models_state(project, ws.market)
     ok = not error
     write_manifest(ws, project, results_dir, language=language, algorithm=cls, parameters=parameters,
                    lean_config=lean_config, backtest_name=backtest_name, build_config=build_config,
@@ -296,6 +296,7 @@ def write_manifest(ws: Workspace, project: Path, results_dir: Path, **run_info) 
         "krx_lean_commit": git_commit(REPO_ROOT),
         "lean_commit": git_commit(Path(ws.lean_root)),
         "data_last_date": results.last_data_date(ws),
+        "market": ws.market,
         "python": ws.python_venv if run_info.get("language") == "python" else "",
         "host": platform.platform(),
         "files": results.project_files(project),

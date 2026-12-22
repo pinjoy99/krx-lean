@@ -355,4 +355,31 @@ klean backtest UsCap >uscap.txt 2>&1 || { tail -30 uscap.txt; tail -30 UsCap/bac
 grep -q "US CAP OK" UsCap/backtests/*/log.txt || fail "the US market cap backtest didn't reach its checks"
 echo "US market caps: split-adjusted SEC shares, selected and traded by plain LEAN"
 
+step "klean in a US workspace (--market usa): demo data, doctor, status, US templates in Python and C#"
+UWS=$WORK/usws-$$
+klean init "$UWS" --market usa --lean "$LEAN_DIR" --python-venv "$PY_DIR" >/dev/null
+cd "$UWS"
+klean install data --demo >usdemo.txt 2>&1 || { cat usdemo.txt; fail "klean install data --demo (US)"; }
+grep -q "synthetic US demo data installed" usdemo.txt || fail "no US demo summary"
+klean doctor >doctor.txt || { cat doctor.txt; fail "klean doctor in a US workspace"; }
+grep -q "DEMOE (benchmark)" doctor.txt || fail "doctor doesn't check the US benchmark"
+! grep -q "KOSPI" doctor.txt || fail "doctor checks KRX data in a US workspace"
+klean status data | grep -q "with a market cap" || fail "US data status"
+klean create-project TopPy --template top-market-cap >/dev/null
+klean create-project TopCs --template top-market-cap --language csharp >/dev/null
+klean create-project HoldCs --template buy-hold --language csharp >/dev/null
+klean create-project HoldPy >/dev/null
+for p in TopPy TopCs HoldCs HoldPy; do
+  klean backtest $p --parameter holdings 3 >$p.txt 2>&1 || { tail -30 $p.txt; tail -30 $p/backtests/*/log.txt; fail "US template $p"; }
+  beta=$(awk '$1 == "Beta" {print $2}' $p.txt)
+  [ -n "$beta" ] && [ "$beta" != "0" ] || { cat $p.txt; fail "$p: Beta $beta (benchmark not loaded)"; }
+done
+py_end=$(grep -ho "END value=[0-9,]*" TopPy/backtests/*/log.txt)
+cs_end=$(grep -ho "END value=[0-9,]*" TopCs/backtests/*/log.txt)
+[ -n "$py_end" ] && [ "$py_end" = "$cs_end" ] || fail "US top market cap: Python '$py_end' and C# '$cs_end' differ"
+klean live status >live.txt 2>&1 && fail "live trading allowed in a US workspace"
+grep -q "KRX-only" live.txt || fail "no KRX-only message from klean live"
+echo "US workspace: templates run in Python and C# (same result: $py_end), benchmark loaded"
+cd "$WS"
+
 step "E2E OK ($WS)"

@@ -117,3 +117,16 @@ def usa_benchmark(ticker: str = "SPY", data_folder: str = None):
         i = (bisect.bisect_right(dates, day) if time.hour >= 16 else bisect.bisect_left(dates, day)) - 1
         return closes[max(i, 0)]
     return level
+
+
+def set_period(algorithm, start: str, end: str = None) -> None:
+    """The backtest period, as "YYYY-MM-DD": ``start`` and ``end`` (no ``end``: up to the latest
+    data), unless the run passes the parameters ``start_date`` / ``end_date`` (klean's forward
+    tests do; a backtest can: ``--parameter start_date 2020-01-02``)."""
+    start = algorithm.get_parameter("start_date") or start
+    end = algorithm.get_parameter("end_date") or end
+    y, m, d = (int(x) for x in start.split("-"))
+    algorithm.set_start_date(y, m, d)
+    if end:
+        y, m, d = (int(x) for x in end.split("-"))
+        algorithm.set_end_date(y, m, d)

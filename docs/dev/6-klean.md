@@ -71,6 +71,19 @@ legitimate), `klean update models` replaces the copy and keeps the old one as `*
 environment are read from `--env-file` (default `~/.config/krx-lean.env`); values are never
 printed. Refused in a demo workspace.
 
+## Markets
+
+`klean.json` has `"market": "krx"` (default) or `"usa"` (`klean init --market usa`); a file
+without it is "usa" when `data/equity/usa/universe/` holds usa_lean's files and there is no KRX
+data (`workspace.guess_market`). `Workspace.equity` is the market's data folder. What follows the
+market: `doctor` rows (`usa_rows` / `krx_rows`), `results.data_status` (`usa_data_status`), the
+demo marker, `create-project` (US templates; `usa_models.py` / `UsaModels.cs` copied, and
+`projects.project_market` tells a project's market by its helper file), `install data --root` /
+`--demo` (usa_lean's `install` and `demo`), `update data` (`usa_lean.cli.main(["--root", R,
+"all"])`, then the install; Alpaca keys required, no live runs), `schedule` (one job,
+`usa-data`, 18:30 New York time on weekdays), the research notebook, the run manifest's
+`market`, and the GUI's data panel. KRX-only, refused in a US workspace: `update members`, `live`.
+
 ## Optimize
 
 LEAN's `Optimizer.Launcher` starts each backtest with only results folder, ids, parameters and

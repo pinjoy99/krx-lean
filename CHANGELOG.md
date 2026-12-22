@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.59 — 2026-12-22
+
+- **klean knows markets.** `klean init DIR --market usa` makes a US workspace (a `klean.json`
+  without a market is "usa" when it holds usa_lean's data, so existing US workspaces need nothing).
+  In a US workspace:
+  - `klean install data --root ~/usa-data` / `--demo` install usa_lean's data or its synthetic
+    demo; `klean update data` runs `usa-lean all` (Alpaca, SEC every two weeks, build), then
+    installs; `klean schedule install` runs it at 18:30 New York time on weekdays.
+  - `klean create-project`: US `buy-hold` (SPY), `top-market-cap` and `empty` templates in Python
+    and C#, with usa_lean's helpers copied next to them: `usa_models.py` gains `set_period`;
+    new `UsaModels.cs` (`SetPeriod`, `Benchmark`, `MarketCaps`) and the C# example
+    `UsaTopMarketCapAlgorithm.cs` (same result as the Python one).
+  - `klean doctor`, `status data`, `status models`, the research notebook and the GUI show the US
+    data and helpers; the benchmark of a US run is named (SPY).
+  - KRX-only commands (`live`, `update members`) say so.
+- Demo banners no longer mention Korea (they also appear in US demo workspaces).
+
 ## 0.0.58 — 2026-12-22
 
 - **KRX benchmark one day ahead (affects Alpha, Beta and the other benchmark statistics of every

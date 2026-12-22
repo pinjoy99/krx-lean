@@ -16,6 +16,7 @@ async function workspaceInfo() {
   nav.projects = w.projects;
   document.getElementById("ws").textContent = w.root;
   document.getElementById("demobar").hidden = !w.demo;
+  document.getElementById("brandmarket").textContent = `local LEAN · ${w.market === "usa" ? "US" : "KRX"}`;
 }
 
 // The top bar for dashboard `dash` ("" = Workspace) of `project`: the project list, the current

@@ -78,6 +78,7 @@ def prepare(ws: Workspace) -> dict[str, str]:
     # krx_models.py for projects without their own copy (C# projects); the project's copy comes first
     (folder / "lib").mkdir(exist_ok=True)
     shutil.copy(projects.PY_MODELS, folder / "lib" / "krx_models.py")
+    shutil.copy(projects.USA_PY_MODELS, folder / "lib" / "usa_models.py")
     (folder / "config.json").write_text(json.dumps({
         "data-folder": f"{ws.data}/",
         "composer-dll-directory": f"{ws.launcher_dir}/",
@@ -104,7 +105,7 @@ import os as _os
 import sys as _sys
 
 _sys.path.insert(1, {bin!r})
-_sys.path.append({lib!r})           # krx_models.py if the project has none
+_sys.path.append({lib!r})           # krx_models.py / usa_models.py if the project has none
 _here = _os.getcwd()
 _os.chdir({config_dir!r})          # LEAN reads ./config.json: the workspace's data folder
 try:
@@ -167,10 +168,46 @@ def notebook_template(demo: bool) -> dict:
             "nbformat": 4, "nbformat_minor": 5}
 
 
+def usa_notebook_template(demo: bool) -> dict:
+    ticker, bench = ("DEMO1", "DEMOE") if demo else ("AAPL", "SPY")
+    cells = [
+        ("markdown", "# Research\n\n"
+         + ("**SYNTHETIC DEMO DATA: made-up prices, not real market data.**\n\n" if demo else "")
+         + "LEAN is already loaded in this notebook (by `klean research`): `QuantBook` gives history from "
+           "the workspace's US data (usa_lean), and `usa_models.py` from this project is importable.\n\n"
+           "Note: `from AlgorithmImports import *` (done for you) replaces Python's `time` module with "
+           "`datetime.time`; use `import time as time_module` if you need it."),
+        ("code", "qb = QuantBook()\n"
+                 f"symbol = qb.add_equity(\"{ticker}\", Resolution.DAILY).symbol\n"
+                 f"bench = qb.add_equity(\"{bench}\", Resolution.DAILY).symbol\n"
+                 "history = qb.history([symbol, bench], datetime(2020, 1, 1), datetime(2025, 12, 31), Resolution.DAILY)\n"
+                 "close = history[\"close\"].unstack(level=0)\n"
+                 "close.tail()"),
+        ("markdown", f"## {ticker} against {bench}\n\nPrices are adjusted for splits and dividends (LEAN's "
+                     "default); add `data_normalization_mode=DataNormalizationMode.RAW` for exchange prices."),
+        ("code", "(close / close.iloc[0]).plot(figsize=(10, 4), title=\"growth of 1 dollar\");"),
+        ("markdown", "## Market caps\n\nOne file a trading day: close x SEC shares outstanding "
+                     "(`usa_market_caps` in `usa_models.py`; 0 for ETFs and funds)."),
+        ("code", "import pandas as pd\n"
+                 "from usa_models import usa_market_caps\n"
+                 "day = close.index[-1]\n"
+                 "caps = usa_market_caps(day)\n"
+                 "top = sorted(caps.items(), key=lambda kv: kv[1][0], reverse=True)[:10]\n"
+                 "pd.DataFrame([(sid.split()[0], cap / 1e9) for sid, (cap, _, _) in top],\n"
+                 "             columns=[\"ticker at listing\", \"market cap, $bn\"])"),
+    ]
+    nb = notebook_template(demo)
+    nb["cells"] = [{"cell_type": t, "id": f"klean-{i}", "metadata": {}, "source": src,
+                    **({"execution_count": None, "outputs": []} if t == "code" else {})}
+                   for i, (t, src) in enumerate(cells, 1)]
+    return nb
+
+
 def ensure_notebook(ws: Workspace, project: Path, name: str = NOTEBOOK) -> Path:
     nb = project / name
     if not nb.exists():
-        nb.write_text(json.dumps(notebook_template(results.is_demo_data(ws)), indent=1) + "\n", encoding="utf-8")
+        template = usa_notebook_template if ws.market == "usa" else notebook_template
+        nb.write_text(json.dumps(template(results.is_demo_data(ws)), indent=1) + "\n", encoding="utf-8")
     return nb
 
 

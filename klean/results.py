@@ -84,11 +84,11 @@ def run_error(run: Path) -> str:
 
 # Synthetic demo data (krx_lean/demo.py) is marked with this file in every folder it fills.
 DEMO_MARKER = "SYNTHETIC-DEMO-DATA.txt"
-DEMO_BANNER = "SYNTHETIC DEMO DATA - not real market data; results say nothing about the Korean market"
+DEMO_BANNER = "SYNTHETIC DEMO DATA - not real market data; results say nothing about any real market"
 
 
 def is_demo_data(ws: Workspace) -> bool:
-    return (ws.data / "equity" / "krx" / DEMO_MARKER).exists()
+    return (ws.equity / DEMO_MARKER).exists()
 
 
 def run_is_demo(run: Path) -> bool:
@@ -217,7 +217,9 @@ def log_text(run: Path, console: bool = False) -> str:
 # ---------------------------------------------------------------- data status
 
 def data_status(ws: Workspace) -> dict:
-    """What KRX data the workspace has."""
+    """What data the workspace has (its market's)."""
+    if ws.market == "usa":
+        return usa_data_status(ws)
     krx = ws.data / "equity" / "krx"
     out: dict = {"folder": str(krx), "securities": len(list((krx / "daily").glob("*.zip"))),
                  "synthetic_demo_data": is_demo_data(ws)}
@@ -252,6 +254,33 @@ def data_status(ws: Workspace) -> dict:
         entry = json.loads(mhdb.read_text(encoding="utf-8"))["entries"].get("Equity-krx-[*]")
         out["market_hours"] = {"installed": entry is not None,
                                "holidays": len(entry["holidays"]) if entry else 0}
+    return out
+
+
+def usa_data_status(ws: Workspace) -> dict:
+    """What US data (usa_lean) the workspace has: dates and active securities from the coarse
+    universe files (one a trading day), market caps from the universe files."""
+    usa = ws.equity
+    out: dict = {"market": "usa", "folder": str(usa), "securities": len(list((usa / "daily").glob("*.zip"))),
+                 "synthetic_demo_data": is_demo_data(ws),
+                 "map_files": len(list((usa / "map_files").glob("*.csv"))),
+                 "factor_files": len(list((usa / "factor_files").glob("*.csv"))), "indices": {}}
+    coarse = sorted(p.stem for p in (usa / "fundamental" / "coarse").glob("*.csv"))
+    if coarse:
+        out.update(first_date=coarse[0], last_date=coarse[-1], coarse_days=len(coarse))
+        with open(usa / "fundamental" / "coarse" / f"{coarse[-1]}.csv", encoding="utf-8") as f:
+            out["active"] = sum(1 for line in f if line.strip())
+    uni = sorted((usa / "universe").glob("*.zip"))
+    if uni:
+        out["universe_files"] = {"count": len(uni), "first": uni[0].stem, "last": uni[-1].stem}
+        with zipfile.ZipFile(uni[-1]) as z:
+            rows = z.read(z.namelist()[0]).decode().splitlines()[1:]
+        with_cap = sum(1 for r in rows if len(r.split(",")) > 5 and float(r.split(",")[5] or 0) > 0)
+        out["market_caps"] = {"day": uni[-1].stem, "with_cap": with_cap, "rows": len(rows)}
+    mhdb = ws.data / "market-hours" / "market-hours-database.json"
+    if mhdb.exists():
+        entry = json.loads(mhdb.read_text(encoding="utf-8"))["entries"].get("Equity-usa-[*]")
+        out["market_hours"] = {"installed": entry is not None, "holidays": len(entry["holidays"]) if entry else 0}
     return out
 
 
@@ -305,15 +334,21 @@ def benchmark_name(ws: Workspace, code: Path, parameters: dict, bench: list) -> 
     for f in sorted(index_dir.glob("*.zip")) if index_dir.is_dir() else []:
         candidates.append((INDEX_NAMES.get(f.stem, f.stem.upper()), f, 1.0, None))
     text = " ".join(p.read_text(encoding="utf-8", errors="replace") for p in code.rglob("*")
-                    if p.is_file() and p.suffix in (".py", ".cs") and p.name not in ("krx_models.py", "KrxModels.cs")
+                    if p.is_file() and p.suffix in (".py", ".cs") and p.name not in ("krx_models.py", "KrxModels.cs", "usa_models.py", "UsaModels.cs")
                     ) if code.is_dir() else ""
     text += " " + json.dumps(parameters or {})
     names = {}
+    if ws.market == "usa":                   # tickers in quotes in the code, or parameter values
+        for t in dict.fromkeys(re.findall(r"""["']([A-Za-z][A-Za-z.]{0,6})["']""", text)):
+            daily = ws.equity / "daily" / f"{t.lower()}.zip"
+            if daily.exists():
+                candidates.append((t.upper(), daily, 1 / 10000, ws.equity / "factor_files" / f"{t.lower()}.csv"))
     securities = ws.data / "equity" / "krx" / "securities.csv"
     if securities.exists():
         with open(securities, encoding="utf-8", newline="") as f:
             names = {row["code"].upper(): row.get("name", "") for row in csv.DictReader(f)}
-    for code in dict.fromkeys(m.upper() for m in re.findall(r"\b(?=\w*\d)[A-Za-z0-9]{6}\b", text)):
+    for code in dict.fromkeys(m.upper() for m in re.findall(r"\b(?=\w*\d)[A-Za-z0-9]{6}\b", text)
+                              if ws.market == "krx"):
         daily = ws.data / "equity" / "krx" / "daily" / f"{code.lower()}.zip"
         if daily.exists():
             label = f"{code} {names.get(code, '')}".strip()

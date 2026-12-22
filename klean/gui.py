@@ -144,7 +144,7 @@ def api_workspace(ws: Workspace, _q: dict) -> dict:
         data = results.data_status(ws)
     except Exception as e:  # noqa: BLE001
         data = {"error": str(e)}
-    return {"root": str(ws.root), "version": __version__, "lean_root": ws.lean_root,
+    return {"root": str(ws.root), "version": __version__, "lean_root": ws.lean_root, "market": ws.market,
             "python_venv": ws.python_venv, "lean_config": ws.lean_config, "projects": rows, "data": data,
             "doctor": [{"item": i, "ok": ok, "detail": d} for i, ok, d in [*check(ws), projects.models_row(ws)]],
             "templates": list(projects.TEMPLATES)}
@@ -153,7 +153,7 @@ def api_workspace(ws: Workspace, _q: dict) -> dict:
 def api_projects(ws: Workspace, _q: dict) -> dict:
     """What the top bar needs on every page: quick (no setup check, no run lists)."""
     return {"root": str(ws.root), "projects": [p.name for p in project_list(ws)],
-            "demo": results.is_demo_data(ws)}
+            "demo": results.is_demo_data(ws), "market": ws.market}
 
 
 def api_project(ws: Workspace, q: dict) -> dict:
