@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.46 — 2026-12-22
+
+- `usa-lean bars` no longer asks Alpaca for its CUSIP-like placeholder assets (contingent value
+  rights, escrow shares such as `003CVR016`): they never traded, and finding each one in a batch
+  cost a few requests in the first real download. Symbols Alpaca refuses are remembered in
+  `raw/alpaca/rejected-symbols.txt` and not asked again.
+
 ## 0.0.45 — 2026-12-22
 
 - **US stocks and ETFs (early): `usa-lean`**, a second data pipeline beside `krx-lean`, phase 1 of

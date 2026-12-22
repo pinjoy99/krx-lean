@@ -29,6 +29,7 @@ import io
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
 import requests
@@ -45,6 +46,10 @@ RECENT_DAYS = 10
 BATCH = 400
 # Listing exchanges as Alpaca names them -> LEAN's exchange codes (map files' third column).
 EXCHANGES = {"NYSE": "N", "NASDAQ": "Q", "ARCA": "P", "AMEX": "A", "BATS": "Z"}
+# What a US exchange ticker looks like: letters, then optional ".X" class or suffix parts (BRK.B,
+# AACT.U). Alpaca's inactive assets also hold CUSIP-like placeholders for contingent value rights
+# and escrow shares (003CVR016, 021993365): never traded on an exchange, and refused by the bars API.
+TICKER = re.compile(r"[A-Z]{1,6}(\.[A-Z]{1,4})*")
 BAR_FIELDS = ("symbol", "date", "open", "high", "low", "close", "volume", "trades", "vwap")
 
 try:
@@ -263,7 +268,13 @@ def symbols_to_fetch(root: Path) -> list[str]:
         for r in read_json(path).get("name_changes", []):
             if r.get("old_symbol"):
                 out.add(r["old_symbol"])
-    return sorted(s for s in out if s)
+    rejected = set(rejected_path(root).read_text(encoding="utf-8").split()) if rejected_path(root).exists() else set()
+    return sorted(s for s in out if s and TICKER.fullmatch(s) and s not in rejected)
+
+
+def rejected_path(root: Path) -> Path:
+    """Symbols Alpaca refused in earlier runs, one per line: not asked again."""
+    return root / "raw" / "alpaca" / "rejected-symbols.txt"
 
 
 def scrape_bars(client: AlpacaClient, root: Path, symbols: list[str] | None = None, start: str | None = None,
@@ -287,6 +298,9 @@ def scrape_bars(client: AlpacaClient, root: Path, symbols: list[str] | None = No
         for i in range(0, len(symbols), BATCH):
             rows += client.bars(symbols[i:i + BATCH], first, last)
         write_bars(path, rows)
+        if client.rejected:
+            known = set(rejected_path(root).read_text(encoding="utf-8").split()) if rejected_path(root).exists() else set()
+            rejected_path(root).write_text("".join(f"{s}\n" for s in sorted(known | client.rejected)), encoding="utf-8")
         stats["fetched"] += 1
         stats["bars"] += len(rows)
         stats["rejected"] = len(client.rejected)

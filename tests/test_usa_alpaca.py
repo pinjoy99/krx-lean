@@ -24,7 +24,10 @@ ASSETS = {
     "active": [{"symbol": "AAA", "exchange": "NASDAQ", "name": "AAA Inc"},
                {"symbol": "BBB", "exchange": "NYSE", "name": "BBB Corp"},
                {"symbol": "PINK", "exchange": "OTC", "name": "Pink Sheet Co"}],
-    "inactive": [{"symbol": "GONE", "exchange": "NYSE", "name": "Gone Corp"}],
+    "inactive": [{"symbol": "GONE", "exchange": "NYSE", "name": "Gone Corp"},
+                 {"symbol": "003CVR016", "exchange": "OTC", "name": "Contingent Value Right"},
+                 {"symbol": "021993365", "exchange": "OTC", "name": "Escrow"},
+                 {"symbol": "BRK.B", "exchange": "NYSE", "name": "Class B"}],
 }
 
 
@@ -129,16 +132,20 @@ class AlpacaTest(unittest.TestCase):
         last_day = dt.date(2016, 2, 20)
         alpaca.scrape_actions(self.client, self.root, last_day=last_day)
         symbols = alpaca.symbols_to_fetch(self.root)
-        self.assertEqual(symbols, ["AAA", "BBB", "GONE", "OLD"])   # not the OTC asset; OLD from a rename
+        # not the active OTC asset nor the CUSIP-like placeholders; OLD from a rename
+        self.assertEqual(symbols, ["AAA", "BBB", "BRK.B", "GONE", "OLD"])
         actions = alpaca.read_json(alpaca.actions_path(self.root, "201601"))
         self.assertEqual(sorted(actions), ["cash_dividends", "name_changes"])   # both pages kept
         stats = alpaca.scrape_bars(self.client, self.root, last_day=last_day)
         self.assertEqual((stats["fetched"], stats["bars"]), (2, 6))
+        self.client.rejected.add("GONE")      # refused once: remembered on disk for the next run
+        alpaca.scrape_bars(self.client, self.root, last_day=last_day)
+        self.assertNotIn("GONE", alpaca.symbols_to_fetch(self.root))
         with gzip.open(alpaca.bars_path(self.root, "201601"), "rt") as f:
             text = f.read()
         self.assertEqual(text.splitlines()[0], ",".join(alpaca.BAR_FIELDS))
         self.assertIn("OLD,20160105,5.0", text)
-        # a second run fetches only the recent month (February, within RECENT_DAYS of the last day)
+        # a later run fetches only the recent month (February, within RECENT_DAYS of the last day)
         stats = alpaca.scrape_bars(self.client, self.root, last_day=last_day)
         self.assertEqual((stats["fetched"], stats["skipped"]), (1, 1))
         # bars of a month are asked up to the last complete day only
