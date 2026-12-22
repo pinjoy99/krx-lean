@@ -239,8 +239,8 @@ def load_stock(code: str, data_folder: str = None) -> tuple:
 
 
 def krx_benchmark(ticker: str = "kospi200", data_folder: str = None):
-    """Benchmark function for ``self.set_benchmark(...)``: the last daily close on or before the
-    time asked, of a KRX index ("kospi200", "kosdaq", ...) or of a stock or ETF by its code
+    """Benchmark function for ``self.set_benchmark(...)``: the last daily close known at the
+    time asked (Seoul time), of a KRX index ("kospi200", "kosdaq", ...) or of a stock or ETF by its code
     ("005930": adjusted for splits and dividends). LEAN would subscribe a benchmark symbol hourly,
     and the KRX data is daily, so ``set_benchmark("005930")`` gets no data."""
     index = os.path.join(data_folder or _data_folder(), "index", "krx", "daily", f"{ticker.lower()}.zip")
@@ -256,7 +256,11 @@ def krx_benchmark(ticker: str = "kospi200", data_folder: str = None):
             "name an index file (`krx-lean krx-index`).")
 
     def level(time) -> float:
-        i = bisect.bisect_right(dates, time.date()) - 1
+        # a day's close is known after the close (LEAN's daily bar ends at midnight): before 15:30
+        # Seoul time, the day before's. Using that day's close at midnight put the benchmark a
+        # day ahead of the portfolio (before 0.0.58: Alpha and Beta far too small).
+        after_close = (time.hour, time.minute) >= (15, 30)
+        i = (bisect.bisect_right(dates, time.date()) if after_close else bisect.bisect_left(dates, time.date())) - 1
         return closes[max(i, 0)]
     return level
 

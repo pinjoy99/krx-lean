@@ -58,7 +58,7 @@ share doesn't depend on order size or volume.
 
 LEAN subscribes a security benchmark at hourly resolution; with daily index data that benchmark
 is empty (alpha 0, beta 0). `KrxIndex.Benchmark` / `krx_benchmark` read the daily index file and
-return the last close on or before the time asked, as a benchmark function. If the index file is
+return the last close known at the time asked (from 15:30 Seoul time on the day), as a benchmark function. If the index file is
 missing, both stop with a message naming the file and how to get it (`krx-lean krx-index`, or
 the demo data).
 

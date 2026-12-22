@@ -61,6 +61,9 @@ class StockBenchmarkTest(unittest.TestCase):
         self.assertAlmostEqual(bench(datetime(2018, 5, 4, 15, 30)), 98_000, places=6)
         self.assertAlmostEqual(bench(datetime(2018, 5, 10)), 98_000, places=6)      # last close on or before
         self.assertAlmostEqual(bench(datetime(2019, 1, 2)), 110_000, places=6)
+        # a close is known after 15:30: at midnight (when LEAN values a daily portfolio) the day before's
+        self.assertAlmostEqual(bench(datetime(2018, 12, 28)), 120_000 * 0.98, places=6)
+        self.assertAlmostEqual(bench(datetime(2018, 12, 28, 15, 30)), 110_000, places=6)
         self.assertAlmostEqual(self.ns["krx_benchmark"]("b00002")(datetime(2018, 5, 2)), 7_000, places=6)
         self.assertEqual(self.ns["krx_benchmark"]("kospi200")(datetime(2018, 5, 2)), 330.5)       # indices first
         with self.assertRaisesRegex(FileNotFoundError, "no NOPE index data"):

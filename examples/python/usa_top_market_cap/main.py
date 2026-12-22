@@ -1,6 +1,6 @@
 # region imports
 from AlgorithmImports import *
-from usa_models import UsaUniverseData
+from usa_models import usa_benchmark, usa_market_caps
 # endregion
 
 
@@ -9,9 +9,10 @@ class UsaTopMarketCapAlgorithm(QCAlgorithm):
     (close x SEC shares outstanding), equal weight. Delisted companies are part of the universe
     (no survivorship bias). Needs `usa-lean sec` before the build, else every market cap is 0.
 
-    Assumptions: one security per company (the most traded share class, so GOOG and GOOGL don't
-    both count); prices above $1; selection on the previous trading day's market cap; market
-    orders at the next daily bar; LEAN's default US equity fees.
+    Selection uses LEAN's own coarse universe (fast) and reads the day's market caps only once a
+    month. Assumptions: one security per company (the most traded share class, so GOOG and GOOGL
+    don't both count); prices above $1; the previous trading day's market cap; market orders at
+    the next daily bar; LEAN's default US equity fees.
     """
 
     HOLDINGS = 20   # parameter "holdings" overrides it
@@ -22,24 +23,29 @@ class UsaTopMarketCapAlgorithm(QCAlgorithm):
         self.set_cash(100_000)
         self.holdings = int(self.get_parameter("holdings", str(self.HOLDINGS)))
         self.universe_settings.resolution = Resolution.DAILY
-        self.set_benchmark("SPY")
+        self.set_benchmark(usa_benchmark(self.get_parameter("benchmark", "SPY")))
         self.last_month = -1
         self.targets = []
         self.rebalance = False
-        self.add_universe(UsaUniverseData, "usa-top-market-cap", Resolution.DAILY, self.select)
+        self.add_universe(self.select)
 
-    def select(self, data):
+    def select(self, coarse):
         if self.time.month == self.last_month:
             return Universe.UNCHANGED
+        coarse = list(coarse)
+        caps = usa_market_caps(coarse[0].time) if coarse else {}
+        if not caps:
+            return Universe.UNCHANGED
         self.last_month = self.time.month
-        best = {}       # cik -> the company's most traded security
-        for d in data:
-            if d["market_cap"] > 0 and d["close"] > 1:
-                b = best.get(d["cik"])
-                if b is None or d["dollar_volume"] > b["dollar_volume"]:
-                    best[d["cik"]] = d
-        rows = sorted(best.values(), key=lambda d: d["market_cap"], reverse=True)
-        self.targets = [d.symbol for d in rows[:self.holdings]]
+        best = {}       # cik -> (market cap, the company's most traded security)
+        for c in coarse:
+            cap = caps.get(str(c.symbol.id))
+            if cap and cap[0] > 0 and c.price > 1:
+                b = best.get(cap[2])
+                if b is None or c.dollar_volume > b[1].dollar_volume:
+                    best[cap[2]] = (cap[0], c)
+        rows = sorted(best.values(), key=lambda x: x[0], reverse=True)
+        self.targets = [c.symbol for _, c in rows[:self.holdings]]
         self.rebalance = True
         return self.targets
 

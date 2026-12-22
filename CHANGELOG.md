@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.58 — 2026-12-22
+
+- **KRX benchmark one day ahead (affects Alpha, Beta and the other benchmark statistics of every
+  KRX backtest so far).** `krx_benchmark` (Python) and `KrxIndex.Benchmark` (C#) returned a day's
+  close from midnight on, while LEAN values a daily portfolio at midnight with the day before's
+  closes. Now a close counts from 15:30 Seoul time. Returns, drawdowns and trades are unchanged; on
+  synthetic data Beta went from about 0 to about 0.4, as built.
+- US: `usa_benchmark("SPY")`, the same for US data (`set_benchmark("SPY")` alone asks LEAN for
+  hourly data usa_lean doesn't have: Alpha and Beta 0). `usa_market_caps(day)` reads a day's market
+  caps; `usa_top_market_cap` now selects with LEAN's coarse universe and reads them once a month:
+  seconds instead of 27 minutes for 2017-2025.
+
 ## 0.0.57 — 2026-12-22
 
 - US market caps: an older security whose ticker another company holds today took that company's

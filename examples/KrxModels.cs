@@ -312,7 +312,7 @@ namespace QuantConnect.Algorithm.CSharp
         }
 
         /// <summary>
-        /// Benchmark function: the last close on or before the given time, of a KRX index
+        /// Benchmark function: the last close known at the given time (Seoul time), of a KRX index
         /// ("kospi200", "kosdaq", ...) or of a stock or ETF by its code ("005930": adjusted for splits
         /// and dividends). LEAN would subscribe a benchmark symbol hourly, and the KRX data is daily,
         /// so SetBenchmark("005930") gets no data.
@@ -340,7 +340,9 @@ namespace QuantConnect.Algorithm.CSharp
                 while (lo <= hi)
                 {
                     var mid = (lo + hi) / 2;
-                    if (dates[mid] <= time.Date) { found = mid; lo = mid + 1; } else hi = mid - 1;
+                    // a day's close is known after 15:30 Seoul time; before that, the day before's
+                    var known = time.TimeOfDay >= new TimeSpan(15, 30, 0) ? dates[mid] <= time.Date : dates[mid] < time.Date;
+                    if (known) { found = mid; lo = mid + 1; } else hi = mid - 1;
                 }
                 return found < 0 ? levels.Values[0] : levels.Values[found];
             };

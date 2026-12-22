@@ -137,12 +137,23 @@ With `SEC_USER_AGENT` set, `all` refreshes it every two weeks. What it does:
   `sid,ticker,close,volume,dollar_volume,market_cap,shares,cik` for every security in the coarse
   universe (no warrants, rights, units, preferred shares). `market_cap` is 0 where no count is known.
 
-In an algorithm, copy `examples/python/usa_models.py` next to `main.py`:
+In an algorithm, copy `examples/python/usa_models.py` next to `main.py`. Select with LEAN's own
+coarse universe (parsed in C#, fast) and read the market caps only on the days you rebalance:
 
 ```python
-from usa_models import UsaUniverseData
-self.add_universe(UsaUniverseData, "usa-universe", Resolution.DAILY, self.select)   # rows: d["market_cap"], ...
+from usa_models import usa_benchmark, usa_market_caps
+self.set_benchmark(usa_benchmark("SPY"))       # set_benchmark("SPY") alone gets no data: see below
+self.add_universe(self.select)
+
+def select(self, coarse):
+    coarse = list(coarse)
+    caps = usa_market_caps(coarse[0].time)     # {str(symbol.id): (market_cap, shares, cik)}
 ```
+
+`UsaUniverseData` (a custom universe of the same files) also works but sends every row of every
+day through Python: about 0.7 s a trading day, 27 minutes for 2017–2025, against seconds.
+`set_benchmark("SPY")` subscribes hourly data, which usa_lean doesn't have, so Alpha and Beta come
+out 0; `usa_benchmark` gives LEAN the adjusted daily close, known from the close on.
 
 `examples/python/usa_top_market_cap/main.py` holds the 20 largest companies, rebalanced monthly.
 
