@@ -147,6 +147,10 @@ filings, in US dollars, as known on each day (`raw/sec/fundamentals.csv.gz`):
 - **Point in time**: from the day after the filing, for at most 400 days; a period keeps the
   value of the filing that first reported it, not later restatements. A company that changes
   concepts (to `RevenueFromContract…` in 2018) has one series.
+- **Banks and brokers**: `revenue` is net revenue (after interest expense, as they report it:
+  `Revenues` in 10-Ks, `RevenuesNetOfInterestExpense` in 10-Qs; one series either way), and
+  `operating_cash_flow` swings with trading assets and loans (JPMorgan's is often −$100 billion
+  or more): compare it only within non-financial companies.
 - **Not covered**: companies filing IFRS (most foreign 20-F filers), values in other currencies,
   banks that file with bank regulators, and ETFs and funds.
 
