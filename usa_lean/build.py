@@ -1,0 +1,491 @@
+"""Build LEAN's US equity data (``lean/equity/usa``) from the raw Alpaca files.
+
+LEAN keeps US data per **ticker** and stitches tickers into securities with map files; this
+writes the same layout QuantConnect's own data uses:
+
+* ``daily/{ticker}.zip``: every bar that traded under that ticker, raw prices (not adjusted) in
+  LEAN's deci-cents (price x 10,000). One file can hold two companies that used the ticker at
+  different times (an old FB 1999-2003, Facebook from 2012); the map files say which is which.
+* ``map_files/{permtick}.csv``: ``date,ticker,exchange`` rows: the first date, then the last date
+  of each ticker the security used, the last row 20501231 while it still trades (else its last
+  trading day: LEAN's delisting). Named after the last ticker; an older security that ended
+  with the same ticker gets ``.1``, ``.2``, ... (LEAN's convention, e.g. ``fb.1.csv``).
+* ``factor_files/{permtick}.csv``: ``date,price_factor,split_factor,reference_price``, from
+  Alpaca's splits and cash dividends (see ``factor_rows``).
+* ``fundamental/coarse/{yyyyMMdd}.csv``: one line per security trading that day, LEAN's coarse
+  universe format: ``SID,ticker,close,volume,dollar volume,has fundamentals,price factor,split
+  factor``. ``AddUniverse`` by price, volume and dollar volume works in plain LEAN. Warrants,
+  rights, units and preferred shares are left out (they are in the daily data).
+* ``securities.csv`` (in the data root): each security with its tickers, dates, exchange and kind.
+
+Ticker histories become securities like this: a ticker's bars are split where it stopped trading
+for a long time (a reused ticker: CAMP was one company in 1984 and another in 2024), and pieces
+are joined where Alpaca reports a rename (FB -> META in June 2022).
+"""
+
+from __future__ import annotations
+
+import bisect
+import csv
+import datetime as dt
+import gzip
+import io
+import logging
+import re
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from krx_lean.factors import FAR_FUTURE, _fmt, write_rows
+from krx_lean.lean_extras import _zip_one
+from usa_lean import alpaca, demo
+
+log = logging.getLogger(__name__)
+
+MARKET = "usa"
+# A ticker's bars are split into two securities at a gap longer than this many trading days, or
+# at a shorter gap (over SHORT_GAP) across which the price jumps by more than 2x either way.
+LONG_GAP = 250
+SHORT_GAP = 20
+# A rename joins the old ticker's last bar and the new ticker's first within this many trading days.
+RENAME_WINDOW = 10
+# A security whose last ticker is an active Alpaca asset still trades if its last bar is this
+# recent (trading days before the newest day in the data); else its last bar is its delisting.
+ACTIVE_WINDOW = 10
+NOT_IN_COARSE = ("warrant", "right", "unit", "preferred")
+
+Bar = tuple[str, float, float, float, float, int]   # date, open, high, low, close, volume
+
+
+# ---- LEAN security identifiers
+
+_DAYS_OFFSET = 100 * 1000 * 100 * 1_000_000 * 10   # SecurityIdentifier.DaysOffset
+_EQUITY, _USA = 1, 1                                # SecurityType.Equity, Market "usa"
+_OA_EPOCH = dt.date(1899, 12, 30)
+
+
+def _base36(n: int) -> str:
+    s = ""
+    while n:
+        n, r = divmod(n, 36)
+        s = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[r] + s
+    return s or "0"
+
+
+def sid(first_ticker: str, first_date: str) -> str:
+    """LEAN's SecurityIdentifier for a US equity: the first ticker and first date of its map
+    file (``SecurityIdentifier.GenerateEquity``), e.g. sid("AAPL", "19980102") == "AAPL R735QTJ8XC9X"."""
+    days = (dt.date(int(first_date[:4]), int(first_date[4:6]), int(first_date[6:])) - _OA_EPOCH).days
+    return f"{first_ticker.upper()} {_base36(days * _DAYS_OFFSET + _USA * 100 + _EQUITY)}"
+
+
+def kind_of(symbol: str, name: str) -> str:
+    """common (stocks and ETFs), preferred, warrant, right or unit, from the asset name."""
+    n = f" {name.lower()} "
+    if re.search(r"\bwarrants?\b", n) or symbol.endswith((".WS", ".W")):
+        return "warrant"
+    if re.search(r"\brights?\b", n) and "rights offering" not in n:
+        return "right"
+    if re.search(r"\bunits?\b", n) or symbol.endswith(".U"):
+        return "unit"
+    if re.search(r"\b(preferred|pfd|perpetual|cumulative)\b", n) or ".PR" in symbol:
+        return "preferred"
+    return "common"
+
+
+def file_name(ticker: str) -> str:
+    return ticker.lower().replace("/", ".")
+
+
+# ---- staging: monthly files -> one file per ticker
+
+def stage_bars(root: Path, stage: Path) -> list[str]:
+    """Regroup raw/alpaca/bars into ``stage/{ticker}.csv`` (``date,o,h,l,c,v``), a year at a
+    time to bound memory. Returns the trading calendar (every date with a bar)."""
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True)
+    calendar: set[str] = set()
+    for year_dir in sorted((root / "raw" / "alpaca" / "bars").glob("*")):
+        lines: dict[str, list[str]] = {}
+        for path in sorted(year_dir.glob("*.csv.gz")):
+            with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
+                for r in csv.DictReader(f):
+                    if not r["close"]:
+                        continue
+                    lines.setdefault(r["symbol"], []).append(
+                        f"{r['date']},{r['open']},{r['high']},{r['low']},{r['close']},{int(float(r['volume'] or 0))}\n")
+                    calendar.add(r["date"])
+        for ticker, ls in lines.items():
+            with open(stage / f"{file_name(ticker)}.csv", "a", encoding="utf-8") as f:
+                f.writelines(ls)
+    return sorted(calendar)
+
+
+def load_staged(stage: Path, ticker: str) -> list[Bar]:
+    bars: dict[str, Bar] = {}
+    with open(stage / f"{file_name(ticker)}.csv", encoding="utf-8") as f:
+        for line in f:
+            d, o, h, l, c, v = line.rstrip("\n").split(",")
+            bars[d] = (d, float(o), float(h), float(l), float(c), int(v))   # a re-fetched month wins
+    return [bars[d] for d in sorted(bars)]
+
+
+def write_daily(path: Path, ticker: str, bars: list[Bar]) -> bool:
+    lines = [f"{d} 00:00,{round(o * 10000)},{round(h * 10000)},{round(l * 10000)},{round(c * 10000)},{v}"
+             for d, o, h, l, c, v in bars]
+    return _zip_one(path, f"{file_name(ticker)}.csv", "\n".join(lines) + "\n")
+
+
+# ---- corporate actions
+
+def load_actions(root: Path) -> dict[str, list[dict]]:
+    """type -> records over every raw month, without duplicates (a month is fetched again while
+    recent, and an action can be listed in two months)."""
+    out: dict[str, list[dict]] = {}
+    seen: set[str] = set()
+    for path in sorted((root / "raw" / "alpaca" / "actions").glob("*/*.json.gz")):
+        for kind, records in alpaca.read_json(path).items():
+            for r in records:
+                key = kind + (r.get("id") or repr(sorted(r.items())))
+                if key not in seen:
+                    seen.add(key)
+                    out.setdefault(kind, []).append(r)
+    return out
+
+
+def _day(value) -> str:
+    return (value or "")[:10].replace("-", "")
+
+
+def split_events(actions: dict[str, list[dict]]) -> dict[str, list[tuple[str, float]]]:
+    """ticker -> [(ex date, split factor)]: old_rate / new_rate (a 4-for-1 split is 0.25, a
+    1-for-10 reverse split 10): prices before the ex date are multiplied by it."""
+    out: dict[str, list[tuple[str, float]]] = {}
+    for kind in ("forward_splits", "reverse_splits"):
+        for r in actions.get(kind, []):
+            ex = _day(r.get("ex_date") or r.get("process_date"))
+            try:
+                ratio = float(r["old_rate"]) / float(r["new_rate"])
+            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                continue
+            if r.get("symbol") and ex and ratio > 0 and ratio != 1:
+                out.setdefault(r["symbol"], []).append((ex, ratio))
+    return out
+
+
+def dividend_events(actions: dict[str, list[dict]]) -> dict[str, list[tuple[str, float]]]:
+    """ticker -> [(ex date, cash per share)]."""
+    out: dict[str, list[tuple[str, float]]] = {}
+    for r in actions.get("cash_dividends", []):
+        ex = _day(r.get("ex_date"))
+        try:
+            rate = float(r["rate"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if r.get("symbol") and ex and rate > 0:
+            out.setdefault(r["symbol"], []).append((ex, rate))
+    return out
+
+
+def rename_events(actions: dict[str, list[dict]]) -> list[tuple[str, str, str]]:
+    """[(date, old ticker, new ticker)] by date."""
+    out = []
+    for r in actions.get("name_changes", []):
+        d = _day(r.get("process_date") or r.get("effective_date") or r.get("ex_date"))
+        if d and r.get("old_symbol") and r.get("new_symbol") and r["old_symbol"] != r["new_symbol"]:
+            out.append((d, r["old_symbol"], r["new_symbol"]))
+    return sorted(out)
+
+
+# ---- ticker histories -> securities
+
+@dataclass
+class Segment:
+    ticker: str
+    first: str
+    last: str
+    nxt: "Segment | None" = None
+    prev: "Segment | None" = None
+
+
+@dataclass
+class Security:
+    segments: list[Segment]
+    permtick: str = ""
+    active: bool = False
+    asset: dict = field(default_factory=dict)
+
+    @property
+    def first(self) -> str:
+        return self.segments[0].first
+
+    @property
+    def last(self) -> str:
+        return self.segments[-1].last
+
+    @property
+    def ticker(self) -> str:
+        return self.segments[-1].ticker
+
+
+def split_at_gaps(bars: list[Bar], index: dict[str, int]) -> list[tuple[int, int]]:
+    """[(start, end)] slices of ``bars`` that are one security each (see LONG_GAP)."""
+    out, start = [], 0
+    for i in range(1, len(bars)):
+        gap = index[bars[i][0]] - index[bars[i - 1][0]]
+        before, after = bars[i - 1][4], bars[i][1] or bars[i][4]
+        jump = before > 0 and after > 0 and not 0.5 <= after / before <= 2
+        if gap > LONG_GAP or (gap > SHORT_GAP and jump):
+            out.append((start, i))
+            start = i
+    out.append((start, len(bars)))
+    return out
+
+
+def link_renames(segments: dict[str, list[Segment]], renames: list[tuple[str, str, str]],
+                 calendar: list[str]) -> int:
+    """Join the old ticker's segment that ends near each rename date to the new ticker's segment
+    that starts right after it. Returns the number of joins."""
+    index = {d: i for i, d in enumerate(calendar)}
+    n = 0
+    for d, old, new in renames:
+        at = min(bisect.bisect_left(calendar, d), len(calendar) - 1)
+        olds = [s for s in segments.get(old, []) if s.nxt is None and abs(index[s.last] - at) <= RENAME_WINDOW]
+        if not olds:
+            continue
+        o = min(olds, key=lambda s: abs(index[s.last] - at))
+        news = [s for s in segments.get(new, []) if s.prev is None and s.first > o.last
+                and index[s.first] - index[o.last] <= RENAME_WINDOW]
+        if news:
+            s = min(news, key=lambda s: s.first)
+            o.nxt, s.prev = s, o
+            n += 1
+    return n
+
+
+def securities_from(segments: dict[str, list[Segment]], assets: dict | None, calendar: list[str]) -> list[Security]:
+    """Chains of segments as securities, with permticks, asset records and active flags."""
+    chains = []
+    for segs in segments.values():
+        for s in segs:
+            if s.prev is None:
+                chain = [s]
+                while chain[-1].nxt is not None:
+                    chain.append(chain[-1].nxt)
+                chains.append(Security(chain))
+    active, inactive = {}, {}
+    for a in (assets or {}).get("active", []):
+        active.setdefault(a["symbol"], a)
+    for a in (assets or {}).get("inactive", []):
+        inactive.setdefault(a["symbol"], a)
+    recent = calendar[-ACTIVE_WINDOW] if len(calendar) >= ACTIVE_WINDOW else (calendar[0] if calendar else "")
+    by_ticker: dict[str, list[Security]] = {}
+    for sec in chains:
+        by_ticker.setdefault(sec.ticker, []).append(sec)
+    for ticker, secs in by_ticker.items():
+        secs.sort(key=lambda s: s.last, reverse=True)
+        for i, sec in enumerate(secs):
+            sec.permtick = ticker if i == 0 else f"{ticker}.{i}"
+            listed = ticker in active if assets is not None else True
+            sec.active = i == 0 and listed and sec.last >= recent
+            sec.asset = (active.get(ticker) if i == 0 else None) or inactive.get(ticker) or active.get(ticker) or {}
+    return sorted(chains, key=lambda s: s.permtick)
+
+
+def map_rows(sec: Security) -> list[list[str]]:
+    exchange = alpaca.EXCHANGES.get(sec.asset.get("exchange", ""), "")
+    rows = [[sec.first, sec.segments[0].ticker.lower()]]
+    for i, s in enumerate(sec.segments):
+        end = FAR_FUTURE if sec.active and i == len(sec.segments) - 1 else s.last
+        rows.append([end, s.ticker.lower()])
+    return [r + [exchange] if exchange else r for r in rows]
+
+
+def factor_rows(bars: list[tuple[str, float]], splits: list[tuple[str, float]],
+                dividends: list[tuple[str, float]]) -> tuple[list[list[str]], list[dict]]:
+    """LEAN factor file rows for one security, plus the events used (for factor_events.csv).
+
+    ``bars`` is [(date, raw close)] over the security's life, ``splits`` and
+    ``dividends`` [(ex date, value)] already limited to the ticker in use at the time. Each event
+    gets a row on the last trading day before its ex date, with that day's close as the reference
+    price; a row's factors apply to prices up to its date (back to the row before). The price
+    factor of a dividend is ``(close - dividend) / close``."""
+    if not bars:
+        return [], []
+    dates = [b[0] for b in bars]
+    events: dict[str, dict] = {}
+    used = []
+    for kind, items in (("split", splits), ("dividend", dividends)):
+        for ex, value in items:
+            i = bisect.bisect_left(dates, ex)          # first bar on or after the ex date
+            if i == 0 or i == len(dates):
+                continue
+            cum, close = bars[i - 1]
+            ev = events.setdefault(cum, {"split": 1.0, "price": 1.0, "ref": close})
+            if kind == "split":
+                ev["split"] *= value
+                implied = bars[i][1] / close if close else 0
+                used.append({"type": "split", "date": dates[i], "cum_date": cum, "ratio": value,
+                             "confirmed": 0.5 <= implied / value <= 2 if value else False})
+            elif 0 < value < close:
+                ev["price"] *= (close - value) / close
+                used.append({"type": "dividend", "date": dates[i], "cum_date": cum,
+                             "ratio": (close - value) / close, "amount": value})
+    events = {d: e for d, e in events.items() if e["split"] != 1 or e["price"] != 1}
+    if not events:
+        return [], used
+    rows = []
+    price = split = 1.0
+    for d in sorted(events, reverse=True):
+        price *= events[d]["price"]
+        split *= events[d]["split"]
+        rows.append([d, _fmt(price), _fmt(split), _fmt(events[d]["ref"])])
+    rows.reverse()
+    if rows[0][0] > dates[0]:
+        rows.insert(0, [dates[0], rows[0][1], rows[0][2], "0"])
+    rows.append([FAR_FUTURE, "1", "1", "0"])
+    return rows, used
+
+
+def factors_on(rows: list[list[str]]):
+    """A function date -> (price factor, split factor) for a factor file's rows."""
+    if not rows:
+        return lambda d: ("1", "1")
+    dates = [r[0] for r in rows]
+
+    def at(d: str) -> tuple[str, str]:
+        i = min(bisect.bisect_left(dates, d), len(rows) - 1)
+        return rows[i][1], rows[i][2]
+    return at
+
+
+# ---- the build
+
+def prune(directory: Path, pattern: str, keep: set[str]) -> int:
+    n = 0
+    for path in directory.glob(pattern):
+        if path.name not in keep:
+            path.unlink()
+            n += 1
+    return n
+
+
+def _write_text_if_changed(path: Path, text: str) -> bool:
+    data = text.encode("utf-8")
+    if path.exists() and path.stat().st_size == len(data) and path.read_bytes() == data:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+    return True
+
+
+def build(root: Path) -> dict:
+    stage = root / ".build" / "usa_staged"
+    calendar = stage_bars(root, stage)
+    if not calendar:
+        raise SystemExit(f"no bars under {root / 'raw' / 'alpaca' / 'bars'}: run `usa-lean bars` (or `usa-lean demo`) first")
+    index = {d: i for i, d in enumerate(calendar)}
+    tickers = sorted(p.stem for p in stage.glob("*.csv"))
+    lean = root / "lean" / "equity" / MARKET
+    assets = alpaca.latest_assets(root)
+    actions = load_actions(root)
+    splits, dividends, renames = split_events(actions), dividend_events(actions), rename_events(actions)
+
+    # 1. each ticker's daily file, and its bars cut into segments
+    segments: dict[str, list[Segment]] = {}
+    daily_keep: set[str] = set()
+    for fname in tickers:
+        bars = load_staged(stage, fname)
+        ticker = fname.upper()   # Alpaca's tickers are upper case
+        write_daily(lean / "daily" / f"{fname}.zip", ticker, bars)
+        daily_keep.add(f"{fname}.zip")
+        segments[ticker] = [Segment(ticker, bars[a][0], bars[b - 1][0]) for a, b in split_at_gaps(bars, index)]
+    n_joined = link_renames(segments, renames, calendar)
+    secs = securities_from(segments, assets, calendar)
+
+    # 2. map files, factor files and coarse lines per security
+    coarse_stage = stage.parent / "usa_coarse"
+    coarse_stage.mkdir(parents=True, exist_ok=True)
+    handles: dict[str, io.TextIOWrapper] = {}
+    audit = io.StringIO()
+    audit.write("permtick,type,date,cum_date,ratio,amount,confirmed\n")
+    keep_map, keep_factor = set(), set()
+    sec_rows = []
+    unconfirmed = 0
+    cache: dict[str, list[Bar]] = {}
+    for sec in secs:
+        life: list[tuple[str, str, float, int]] = []    # date, ticker, close, volume
+        sp: list[tuple[str, float]] = []
+        dv: list[tuple[str, float]] = []
+        for seg in sec.segments:
+            if seg.ticker not in cache:
+                cache.clear()
+                cache[seg.ticker] = load_staged(stage, file_name(seg.ticker))
+            for d, _, _, _, c, v in cache[seg.ticker]:
+                if seg.first <= d <= seg.last:
+                    life.append((d, seg.ticker, c, v))
+            sp += [(ex, r) for ex, r in splits.get(seg.ticker, []) if seg.first < ex <= seg.last]
+            dv += [(ex, r) for ex, r in dividends.get(seg.ticker, []) if seg.first < ex <= seg.last]
+        name = file_name(sec.permtick)
+        write_rows(lean / "map_files" / f"{name}.csv", map_rows(sec))
+        keep_map.add(f"{name}.csv")
+        rows, used = factor_rows([(d, c) for d, _, c, _ in life], sorted(sp), sorted(dv))
+        if rows:
+            write_rows(lean / "factor_files" / f"{name}.csv", rows)
+            keep_factor.add(f"{name}.csv")
+        for e in used:
+            unconfirmed += e["type"] == "split" and not e["confirmed"]
+            audit.write(f"{sec.permtick},{e['type']},{e['date']},{e['cum_date']},{e['ratio']:.10g},"
+                        f"{e.get('amount', '')},{e.get('confirmed', '')}\n")
+        the_sid = sid(sec.segments[0].ticker, sec.first)
+        kind = kind_of(sec.ticker, sec.asset.get("name", ""))
+        sec_rows.append([sec.permtick, the_sid, ";".join(s.ticker for s in sec.segments), sec.first, sec.last,
+                         "yes" if sec.active else "no", sec.asset.get("exchange", ""), kind, sec.asset.get("name", "")])
+        if kind in NOT_IN_COARSE:
+            continue
+        factor = factors_on(rows)
+        for d, t, c, v in life:
+            year = d[:4]
+            if year not in handles:
+                handles[year] = open(coarse_stage / f"{year}.csv", "w", encoding="utf-8")
+            pf, sf = factor(d)
+            handles[year].write(f"{d},{the_sid},{t},{_fmt(c)},{v},{round(c * v)},False,{pf},{sf}\n")
+    for h in handles.values():
+        h.close()
+
+    # 3. coarse universe files, a year at a time
+    coarse_dir = lean / "fundamental" / "coarse"
+    keep_coarse: set[str] = set()
+    for path in sorted(coarse_stage.glob("*.csv")):
+        by_day: dict[str, list[str]] = {}
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                d, rest = line.split(",", 1)
+                by_day.setdefault(d, []).append(rest)
+        for d, lines in by_day.items():
+            lines.sort()
+            _write_text_if_changed(coarse_dir / f"{d}.csv", "".join(lines))
+            keep_coarse.add(f"{d}.csv")
+
+    pruned = (prune(lean / "daily", "*.zip", daily_keep) + prune(lean / "map_files", "*.csv", keep_map)
+              + prune(lean / "factor_files", "*.csv", keep_factor) + prune(coarse_dir, "*.csv", keep_coarse))
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(["permtick", "sid", "tickers", "first_date", "last_date", "active", "exchange", "kind", "name"])
+    w.writerows(sec_rows)
+    (root / "securities.csv").write_text(buf.getvalue(), encoding="utf-8")
+    (root / "factor_events.csv").write_text(audit.getvalue(), encoding="utf-8")
+    if (root / demo.MARKER).exists():
+        shutil.copy(root / demo.MARKER, lean / demo.MARKER)
+    shutil.rmtree(stage.parent, ignore_errors=True)
+    stats = {"tickers": len(tickers), "securities": len(secs), "active": sum(s.active for s in secs),
+             "renames_joined": n_joined, "renames_reported": len(renames), "factor_files": len(keep_factor),
+             "unconfirmed_splits": unconfirmed, "coarse_days": len(keep_coarse), "removed": pruned,
+             "first_date": calendar[0], "last_date": calendar[-1]}
+    log.info("build: %s", stats)
+    if unconfirmed:
+        log.warning("build: %d splits whose price change doesn't match the split ratio (see factor_events.csv)", unconfirmed)
+    return stats

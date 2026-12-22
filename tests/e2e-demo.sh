@@ -244,4 +244,66 @@ charts = [o for o in outputs if "image/png" in o.get("data", {})]
 assert not errors and len(charts) == 2, (len(errors), len(charts))
 EOF
 
+step "US data (usa_lean): plain LEAN on the synthetic US demo: a rename, a split, dividends, a delisting, coarse universe"
+usa-lean --root "$WORK/usa-data" demo
+usa-lean --root "$WORK/usa-data" lean-install --lean-data "$WS/data"
+klean create-project UsPy --template empty
+cat > UsPy/main.py <<'EOF'
+from AlgorithmImports import *
+
+
+class UsPy(QCAlgorithm):
+    """LEAN's own US equity classes only (no klean models) on usa_lean's synthetic demo data."""
+
+    def initialize(self):
+        self.set_start_date(2019, 5, 1)
+        self.set_end_date(2023, 6, 30)
+        self.set_cash(100000)
+        self.set_benchmark("DEMOE")
+        self.universe_settings.resolution = Resolution.DAILY
+        self.add_universe(self.select)
+        self.demo4 = self.add_equity("DEMO4", Resolution.DAILY).symbol    # DEMO3 until 2021-05-28
+        self.demo2 = self.add_equity("DEMO2", Resolution.DAILY).symbol    # 4-for-1 split 2020-08-31
+        self.seen = {"coarse": 0, "renames": [], "splits": [], "dividends": 0, "delisted": [], "old_demo5": None}
+
+    def select(self, coarse):
+        coarse = list(coarse)
+        self.seen["coarse"] += 1
+        assert all(c.symbol.value != "DEMOW" for c in coarse), "the warrant is in the coarse universe"
+        return [c.symbol for c in coarse]
+
+    def on_data(self, data):
+        for sym, ev in data.symbol_changed_events.items():
+            self.seen["renames"].append((ev.old_symbol, ev.new_symbol, str(self.time.date())))
+        self.seen["splits"] += [(k.value, v.split_factor) for k, v in data.splits.items() if v.type == SplitType.SPLIT_OCCURRED]
+        self.seen["dividends"] += len(data.dividends)
+        for sym, ev in data.delistings.items():
+            if ev.type == DelistingType.DELISTED:
+                self.seen["delisted"].append((sym.value, str(self.time.date())))
+        if self.seen["old_demo5"] is None:
+            for s in self.active_securities.keys():
+                if s.value == "DEMO5":
+                    self.seen["old_demo5"] = s
+                    self.set_holdings(s, 0.2)
+
+    def on_end_of_algorithm(self):
+        s = self.seen
+        adjusted = list(self.history(self.demo2, datetime(2020, 8, 25), datetime(2020, 9, 5), Resolution.DAILY)["close"])
+        raw = list(self.history(self.demo2, datetime(2020, 8, 25), datetime(2020, 9, 5), Resolution.DAILY,
+                                data_normalization_mode=DataNormalizationMode.RAW)["close"])
+        self.log(f"US checks: {s}; DEMO2 adjusted {adjusted}; raw {raw}")
+        assert s["coarse"] > 1000, s["coarse"]
+        assert s["renames"] == [("DEMO3", "DEMO4", "2021-06-01")], s["renames"]
+        assert sorted(s["splits"]) == [("DEMO2", 0.25), ("DEMO6", 10)], s["splits"]   # 4:1, and 1:10 reverse
+        assert s["dividends"] > 20, s["dividends"]
+        assert ("DEMO5", "2019-06-29") in s["delisted"], s["delisted"]
+        assert not self.portfolio[s["old_demo5"]].invested, "the delisted stock is still held"
+        assert max(adjusted) / min(adjusted) < 1.2 and max(raw) / min(raw) > 3, (adjusted, raw)
+        self.log("US OK")
+EOF
+klean backtest UsPy >us.txt 2>&1 || { tail -30 us.txt; tail -30 UsPy/backtests/*/log.txt; fail "the US demo backtest"; }
+grep -q "US OK" UsPy/backtests/*/log.txt || fail "the US demo backtest didn't reach its checks"
+grep -q '\$' us.txt || fail "no US dollar amounts in the US backtest"
+echo "US demo: rename, split, dividends, delisting and coarse universe all seen by plain LEAN"
+
 step "E2E OK ($WS)"

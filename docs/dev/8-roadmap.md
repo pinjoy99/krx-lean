@@ -51,6 +51,22 @@ status, `compare`; planned `check-models` (run the `CHECK` cases in both languag
 - klean's paper broker: splits and dividends on holdings; the ±30% daily price limits.
 - Real-money trading stays out of scope.
 
+## US market
+
+One tool for both markets ("Option 3"): US data in its own pipeline, `usa_lean`, beside
+`krx_lean`, in LEAN's own US format ([9. US data](9-usa-data.md)).
+
+1. ✅ 0.0.45: Alpaca daily bars and corporate actions from 2016 → daily zips, map, factor and
+   coarse universe files; synthetic demo; plain LEAN reads them (end-to-end test).
+2. Fundamentals from SEC EDGAR, point in time (from each filing's date): market cap first, then
+   the common fields, served through LEAN's `fundamental-data-provider` setting (a small C#
+   provider answering `Fundamental` fields), so `f.market_cap` works in plain LEAN.
+3. History before 2016 from your own QuoteMedia files (Nasdaq Data Link), optional, with a
+   warning that older failed companies are missing; an overlap check against Alpaca.
+4. klean knows markets: a market per workspace or project, US templates, `ulean` as a name.
+5. Alpaca paper trading (LEAN's Alpaca brokerage); IBKR paper later (LEAN's built-in support).
+6. Mixed KRX + US portfolios (USD/KRW).
+
 ## Scope and platforms
 
 - macOS (Apple Silicon): passes CI end to end; needs a walkthrough by a person before it's

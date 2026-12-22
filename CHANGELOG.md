@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.45 — 2026-12-22
+
+- **US stocks and ETFs (early): `usa-lean`**, a second data pipeline beside `krx-lean`, phase 1 of
+  the US plan ([docs/dev/9-usa-data.md](docs/dev/9-usa-data.md)). It downloads daily bars of
+  every listed and delisted US ticker since 2016, corporate actions and the asset list from
+  Alpaca's market data API (a free account's **paper** keys, `ALPACA_PAPER_KEY_ID` /
+  `ALPACA_PAPER_SECRET_KEY`), and builds them in **LEAN's own US equity format**: daily zips per
+  ticker, map files (renames such as FB → META, delistings, tickers used again by another
+  company), factor files (splits, cash dividends) and coarse universe files. Plain LEAN reads
+  them: `add_equity("SPY")`, `add_universe(...)` by price and dollar volume, LEAN's US fees.
+  `usa-lean check` tests what the account gets before the first download; `usa-lean all` is the
+  download and the daily update; `usa-lean lean-install` copies the result into a LEAN data
+  folder (e.g. a klean workspace's). `usa-lean demo` builds synthetic US demo data without an
+  account.
+- klean itself doesn't know about markets yet (templates and models are KRX's); a plain US
+  algorithm already runs with `klean backtest`. Next: fundamentals from SEC EDGAR.
+- The end-to-end test runs a plain LEAN backtest on the US demo data and checks the rename, both
+  splits, dividends, the delisting and the coarse universe.
+
 ## 0.0.44 — 2026-12-22
 
 - Index members no longer need a KRX login once KRX opens its statistics screens to everyone, which

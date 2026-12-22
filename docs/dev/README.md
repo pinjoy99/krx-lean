@@ -12,3 +12,4 @@ right. Assumes the [users track](../user/) setup (or the manual steps in
 6. [klean internals](6-klean.md) — runs, failure detection, demo data, optimize, report, research, GUI, live paper trading (LEAN plugin, KIS-PAPER)
 7. [Testing and releases](7-testing-and-release.md) — tests, verification record, reproducibility, release checklist
 8. [Roadmap](8-roadmap.md)
+9. [US data (usa_lean, early)](9-usa-data.md) — Alpaca daily bars and corporate actions in LEAN's own US format

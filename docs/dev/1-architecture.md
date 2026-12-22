@@ -16,6 +16,7 @@ Three parts, connected only through files:
 | Part | Code | Output / interface |
 |---|---|---|
 | **Data pipeline** | `krx_lean/` | `<root>/raw/` (downloads, lossless) → `<root>/lean/` (LEAN's data layout), CSVs for research, `reports/` |
+| **US data pipeline** (early) | `usa_lean/` | `<root>/raw/alpaca/` → `<root>/lean/equity/usa/` in LEAN's own US format ([9. US data](9-usa-data.md)) |
 | **KRX models** | `examples/KrxModels.cs`, `examples/python/krx_models.py` | fee/tax, tick size, universe and benchmark types used inside algorithms; read `equity/krx/securities.csv`, `universe/`, `index/krx/` from LEAN's data folder |
 | **klean** | `klean/` | workspaces (`klean.json`, `data/`), projects, run folders; drives LEAN's launchers |
 | **klean's LEAN plugin** | `klean/plugin/` (C#, `QuantConnect.Krx.dll`) | live paper trading: a daily data feed and two paper brokerages (klean's ledger; KIS 모의투자), loaded by LEAN's live mode |
@@ -42,6 +43,11 @@ krx_lean/            data pipeline (command `krx-lean`)
   demo.py            synthetic demo data in the raw download formats
   scraper.py         aikstockdata (cross-check source)
   yahoo.py           Yahoo daily bars via yfinance (cross-check source; optional dependency)
+usa_lean/            US data pipeline (command `usa-lean`; 9. US data)
+  alpaca.py          Alpaca: asset list, daily bars, corporate actions, `check`
+  build.py           raw → daily zips, map, factor and coarse files in lean/equity/usa
+  install.py         copy into a LEAN data folder (mirrors the four data folders)
+  demo.py            synthetic US demo data in the raw Alpaca formats
 klean/               workspace tool (command `klean`; modules in 6. klean internals)
   plugin/            LEAN plugin for live paper trading (C#; built into the LEAN build on first use)
   static/            the GUI's page (no build step)

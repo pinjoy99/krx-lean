@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "krx-lean"
-version = "0.0.44"
-description = "KRX (KOSPI, ETF) daily data and market models for QuantConnect LEAN built from source, with klean, a local workspace tool"
+version = "0.0.45"
+description = "KRX (KOSPI, ETF) and US (Alpaca) daily data and market models for QuantConnect LEAN built from source, with klean, a local workspace tool"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
@@ -17,10 +17,11 @@ crosscheck = ["yfinance>=0.2.54"]
 
 [project.scripts]
 krx-lean = "krx_lean.cli:main"
+usa-lean = "usa_lean.cli:main"
 klean = "klean.cli:main"
 
 [tool.setuptools]
-packages = ["krx_lean", "klean"]
+packages = ["krx_lean", "usa_lean", "klean"]
 
 [tool.setuptools.package-data]
 klean = ["plugin/*.cs", "plugin/*.csproj", "static/*.html", "static/*.css", "static/js/*.js", "static/js/pages/*.js", "static/vendor/uplot/*"]

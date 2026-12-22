@@ -1,0 +1,147 @@
+"""usa-lean build: LEAN security identifiers, factor rows, ticker histories into securities (gaps,
+renames, reused tickers), the files written from the synthetic demo, and lean-install."""
+
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from usa_lean import build, demo, install
+
+ROOT = None
+
+
+def setUpModule():
+    global ROOT, _TMP
+    _TMP = tempfile.TemporaryDirectory()
+    ROOT = Path(_TMP.name)
+    demo.generate(ROOT)
+    build.build(ROOT)
+
+
+def tearDownModule():
+    _TMP.cleanup()
+
+
+def lines(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8").splitlines()
+
+
+class UnitsTest(unittest.TestCase):
+    def test_sid_matches_lean(self):
+        # values from LEAN's own data: AAPL's map file starts 1998-01-02, A's 1999-11-18
+        self.assertEqual(build.sid("AAPL", "19980102"), "AAPL R735QTJ8XC9X")
+        self.assertEqual(build.sid("A", "19991118"), "A RPTMYV3VC57P")
+
+    def test_kind(self):
+        self.assertEqual(build.kind_of("ABCDW", "Abc Acquisition Corp. Warrants"), "warrant")
+        self.assertEqual(build.kind_of("ABCDU", "Abc Acquisition Corp. Units"), "unit")
+        self.assertEqual(build.kind_of("ABCDR", "Abc Acquisition Corp. Rights"), "right")
+        self.assertEqual(build.kind_of("BAC.PRL", "Bank of America 7.25% Non-Cumulative Perpetual Preferred"), "preferred")
+        self.assertEqual(build.kind_of("BRK.B", "Berkshire Hathaway Inc. Class B"), "common")
+        self.assertEqual(build.kind_of("SPY", "SPDR S&P 500 ETF Trust"), "common")
+
+    def test_factor_rows(self):
+        bars = [("20200826", 400.0), ("20200827", 404.0), ("20200828", 400.0), ("20200831", 101.0),
+                ("20200901", 102.0), ("20200902", 100.0)]
+        rows, used = build.factor_rows(bars, [("20200831", 0.25)], [("20200902", 2.0)])
+        self.assertEqual(rows, [["20200826", "0.9803921569", "0.25", "0"],
+                                ["20200828", "0.9803921569", "0.25", "400"],
+                                ["20200901", "0.9803921569", "1", "102"],
+                                ["20501231", "1", "1", "0"]])
+        self.assertTrue(used[0]["confirmed"])
+        # an event outside the bars, or a dividend larger than the price, is ignored
+        self.assertEqual(build.factor_rows(bars, [("20300101", 0.5)], [("20200827", 500.0)])[0], [])
+
+    def test_split_at_gaps(self):
+        days = [f"2020{m:02d}{d:02d}" for m in range(1, 13) for d in range(1, 29)]
+        index = {d: i for i, d in enumerate(days)}
+
+        def bar(d, c):
+            return (d, c, c, c, c, 100)
+        same = [bar(days[0], 10.0), bar(days[1], 10.0), bar(days[40], 11.0)]     # short gap, same price
+        self.assertEqual(build.split_at_gaps(same, index), [(0, 3)])
+        jump = [bar(days[0], 10.0), bar(days[1], 10.0), bar(days[40], 45.0)]     # short gap, a new price level
+        self.assertEqual(build.split_at_gaps(jump, index), [(0, 2), (2, 3)])
+
+
+class DemoBuildTest(unittest.TestCase):
+    def lean(self, *parts) -> Path:
+        return ROOT.joinpath("lean", "equity", "usa", *parts)
+
+    def test_rename_is_one_security(self):
+        self.assertEqual(lines(self.lean("map_files", "demo4.csv")),
+                         ["20160104,demo3,Q", "20210528,demo3,Q", "20501231,demo4,Q"])
+        self.assertFalse(self.lean("map_files", "demo3.csv").exists())
+        self.assertTrue(self.lean("daily", "demo3.zip").exists())   # the old ticker's bars stay in its own file
+
+    def test_reused_ticker_and_delisting(self):
+        self.assertEqual(lines(self.lean("map_files", "demo5.1.csv")), ["20160104,demo5,N", "20190628,demo5,N"])
+        self.assertEqual(lines(self.lean("map_files", "demo5.csv")), ["20220301,demo5,Q", "20501231,demo5,Q"])
+        with zipfile.ZipFile(self.lean("daily", "demo5.zip")) as z:
+            days = [l[:8] for l in z.read("demo5.csv").decode().splitlines()]
+        self.assertEqual((days[0], days[-1]), ("20160104", "20261130"))
+        self.assertFalse(any("20190629" <= d < "20220301" for d in days))
+
+    def test_factor_files(self):
+        demo2 = lines(self.lean("factor_files", "demo2.csv"))
+        before = [r for r in demo2 if r.startswith("20200828,")][0].split(",")
+        self.assertEqual(before[2], "0.25")
+        self.assertEqual(lines(self.lean("factor_files", "demo6.csv"))[-2:][0].split(",")[:3], ["20230131", "1", "10"])
+        self.assertEqual(demo2[-1], "20501231,1,1,0")
+
+    def test_daily_prices_in_deci_cents(self):
+        with zipfile.ZipFile(self.lean("daily", "demo1.zip")) as z:
+            first = z.read("demo1.csv").decode().splitlines()[0].split(",")
+        self.assertEqual(first[0], "20160104 00:00")
+        self.assertTrue(all(v.isdigit() for v in first[1:]))
+
+    def test_coarse(self):
+        day = lines(self.lean("fundamental", "coarse", "20210601.csv"))
+        tickers = [l.split(",")[1] for l in day]
+        self.assertEqual(tickers, ["DEMO1", "DEMO2", "DEMO4", "DEMO6", "DEMOE"])   # no warrant
+        demo4 = [l for l in day if ",DEMO4," in l][0].split(",")
+        self.assertEqual(demo4[0], build.sid("DEMO3", "20160104"))    # LEAN's id: the first ticker
+        self.assertAlmostEqual(float(demo4[4]), float(demo4[2]) * int(demo4[3]), delta=1)
+        self.assertEqual(demo4[5], "False")
+
+    def test_securities_csv(self):
+        rows = {l.split(",")[0]: l.split(",") for l in lines(ROOT / "securities.csv")[1:]}
+        self.assertEqual(rows["DEMO4"][2], "DEMO3;DEMO4")
+        self.assertEqual(rows["DEMO5.1"][5], "no")
+        self.assertEqual(rows["DEMOW"][7], "warrant")
+        self.assertTrue(self.lean(demo.MARKER).exists())
+
+    def test_rebuild_keeps_unchanged_files(self):
+        coarse = self.lean("fundamental", "coarse", "20200102.csv")
+        daily = self.lean("daily", "demo1.zip")
+        before = (coarse.stat().st_mtime_ns, daily.stat().st_mtime_ns)
+        stale = self.lean("map_files", "stale.csv")
+        stale.write_text("20160104,stale\n")
+        build.build(ROOT)
+        self.assertEqual((coarse.stat().st_mtime_ns, daily.stat().st_mtime_ns), before)
+        self.assertFalse(stale.exists())
+
+
+class InstallTest(unittest.TestCase):
+    def test_install_mirrors_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "market-hours").mkdir()
+            (data / "market-hours" / "market-hours-database.json").write_text("{}")
+            sample = data / "equity" / "usa" / "map_files" / "fb.csv"     # LEAN's sample data
+            sample.parent.mkdir(parents=True)
+            sample.write_text("20120518,fb,Q\n20501231,fb,Q\n")
+            minute = data / "equity" / "usa" / "minute" / "spy" / "x.zip"
+            minute.parent.mkdir(parents=True)
+            minute.write_text("x")
+            stats = install.install(ROOT, data)
+            self.assertFalse(sample.exists())
+            self.assertTrue(minute.exists())        # other resolutions are left alone
+            self.assertEqual(stats["securities"], 8)
+            self.assertTrue((data / "equity" / "usa" / "fundamental" / "coarse" / "20210601.csv").exists())
+            self.assertEqual(install.install(ROOT, data)["copied"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

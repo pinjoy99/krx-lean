@@ -65,6 +65,10 @@ klean live deploy Top20                        # paper trading from the next tra
                                                # (--broker kis-paper / kiwoom-paper: a KIS / Kiwoom 모의투자 account)
 ```
 
+**US stocks (early):** `usa-lean` builds US stocks and ETFs from 2016 (a free Alpaca account) in
+LEAN's own US format, so plain LEAN algorithms (`add_equity("SPY")`, coarse universes) run on
+them: [9. US data](docs/dev/9-usa-data.md).
+
 Most commands read `klean <verb> <noun>` (`klean install lean`, `klean update data`, `klean status all`);
 `klean --help` lists them.
 
@@ -83,7 +87,7 @@ Most commands read `klean <verb> <noun>` (`klean install lean`, `klean update da
 
 krx-lean is licensed under [Apache-2.0](LICENSE). It is not affiliated with QuantConnect or
 Korea Exchange (see [NOTICE](NOTICE)). No market data is included: the data you download is
-subject to the terms of each source (KRX Open API terms; data.go.kr 공공누리 terms; the optional
+subject to the terms of each source (KRX Open API terms; data.go.kr 공공누리 terms; Alpaca's terms for US data; the optional
 cross-check sources Yahoo Finance and aikstockdata.com are for personal, non-commercial use).
 Don't redistribute it.
 

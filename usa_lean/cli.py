@@ -1,0 +1,88 @@
+"""Command line entry point: ``usa-lean <command>`` (or ``python -m usa_lean``)."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+from pathlib import Path
+
+import requests
+import urllib3
+
+from krx_lean.client import redact
+from usa_lean import alpaca, build, demo, install
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except alpaca.AlpacaError as e:
+        logging.error("%s", redact(e, *alpaca.keys_from_env()))
+        return 1
+    except (requests.exceptions.RequestException, urllib3.exceptions.HTTPError) as e:
+        # after the client's own retries: every finished month is on disk and is skipped next time
+        logging.error("network error, stopping (re-run the same command to resume): %s: %s",
+                      type(e).__name__, redact(e, *alpaca.keys_from_env()))
+        return 1
+
+
+def _main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="usa-lean", description="US stocks and ETFs for QuantConnect LEAN: daily bars "
+                                "and corporate actions from Alpaca (a free account), in LEAN's US equity format")
+    p.add_argument("--root", type=Path, default=Path("usa-data"), help="data directory (default: usa-data)")
+    p.add_argument("--interval", type=float, default=0.35,
+                   help="min seconds between requests (default: 0.35, under the free plan's 200 a minute)")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("check", help="check what this Alpaca account gets (history, delisted tickers, corporate "
+                   "actions, ...) before a long download; places no orders")
+    sub.add_parser("assets", help="save Alpaca's list of US equity assets (active and inactive)")
+    for name, what in (("actions", "corporate actions (splits, dividends, renames, mergers)"),
+                       ("bars", "daily bars of every listed and delisted ticker")):
+        c = sub.add_parser(name, help=f"download {what} month by month since 2016")
+        c.add_argument("--start", help="first month YYYYMM (default: 201601)")
+        c.add_argument("--end", help="last month YYYYMM (default: the month of the last complete trading day)")
+        c.add_argument("--force", action="store_true", help="download months already on disk again")
+        if name == "bars":
+            c.add_argument("--symbols", help="comma-separated tickers (default: every asset and renamed ticker)")
+    sub.add_parser("all", help="assets, actions, bars (new months only) and build: the daily update")
+    sub.add_parser("build", help="turn the raw files into LEAN data under <root>/lean/equity/usa")
+    sub.add_parser("demo", help="SYNTHETIC demo data (made-up prices, no account) + build: for trying usa-lean and for tests")
+    li = sub.add_parser("lean-install", help="copy lean/equity/usa into a LEAN Data folder (a klean workspace's data/)")
+    li.add_argument("--lean-data", type=Path, required=True, help="the LEAN Data folder")
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    root = args.root.expanduser()
+
+    if args.cmd == "check":
+        results = alpaca.check(alpaca.client_from_env(args.interval))
+        for name, ok, detail in results:
+            print(f"{'OK  ' if ok else 'FAIL'} {name}: {detail}")
+        return 0 if all(ok for _, ok, _ in results) else 1
+    if args.cmd == "demo":
+        stats = demo.generate(root)
+        logging.info("demo: SYNTHETIC data, %s", stats)
+        build.build(root)
+        return 0
+    if args.cmd == "build":
+        build.build(root)
+        return 0
+    if args.cmd == "lean-install":
+        install.install(root, args.lean_data.expanduser())
+        return 0
+
+    client = alpaca.client_from_env(args.interval)
+    if args.cmd in ("assets", "all"):
+        alpaca.scrape_assets(client, root)
+    if args.cmd in ("actions", "all"):
+        alpaca.scrape_actions(client, root, getattr(args, "start", None), getattr(args, "end", None),
+                              getattr(args, "force", False))
+    if args.cmd in ("bars", "all"):
+        symbols = args.symbols.split(",") if getattr(args, "symbols", None) else None
+        alpaca.scrape_bars(client, root, symbols, getattr(args, "start", None), getattr(args, "end", None),
+                           getattr(args, "force", False))
+    if args.cmd == "all":
+        build.build(root)
+    return 0

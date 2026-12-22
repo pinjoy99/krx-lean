@@ -1,0 +1,157 @@
+# 9. US data (usa_lean, early)
+
+`usa_lean` builds **US stocks and ETFs** for LEAN, from Alpaca's market data API (a free account),
+in **LEAN's own US equity format**: the same files QuantConnect's data uses. A plain LEAN
+algorithm reads them with LEAN's own classes, with no krx-lean code:
+
+```python
+self.add_equity("AAPL")                                     # renames, splits, dividends, delistings
+self.add_universe(lambda coarse: [c.symbol for c in sorted(coarse, key=lambda c: c.dollar_volume)[-100:]])
+```
+
+**Status: phase 1, the data pipeline.** klean doesn't know about markets yet: its templates and
+models are KRX's, and some of its messages talk about Korea. A US algorithm still runs with
+`klean backtest` (klean only starts LEAN with the workspace's data folder), as shown below.
+Coming: phase 2, fundamentals from SEC EDGAR (market cap first); then reading your own
+QuoteMedia files for history before 2016, a market setting in klean, and Alpaca paper trading
+([8. Roadmap](8-roadmap.md)).
+
+## Setup
+
+1. **An Alpaca account** (free) at alpaca.markets. In the dashboard switch to **Paper Trading**
+   and create API keys there: paper keys also work for market data, and klean only ever uses
+   Alpaca's paper and market-data servers.
+2. Put the keys in `~/.config/krx-lean.env` (never in chat, an issue or a commit):
+   ```bash
+   ALPACA_PAPER_KEY_ID=...
+   ALPACA_PAPER_SECRET_KEY=...
+   ```
+3. Check what the account gets before the long download (it places no orders):
+   ```bash
+   set -a; . ~/.config/krx-lean.env; set +a
+   usa-lean check
+   ```
+   Every line should read `OK`. The checks: a paper account; history from 2016; tickers as they
+   traded (`FB` stays `FB` before 2022 instead of being mapped to `META`); delisted tickers (SIVB,
+   TWX); a rejected symbol skipped without losing its batch; splits, renames and corporate actions
+   since 2016; the asset list.
+4. The first download, then the build:
+   ```bash
+   usa-lean --root ~/usa-data all
+   ```
+   About 25,000 tickers (listed, delisted and old names of renamed companies) from January 2016,
+   one month at a time: roughly 60 requests a month of history at about 170 requests a minute,
+   so **about an hour** (an estimate; the first real run will tell). A stopped run resumes at
+   the first month not on disk.
+5. Copy the result into the LEAN data folder, e.g. a klean workspace's:
+   ```bash
+   usa-lean --root ~/usa-data lean-install --lean-data ~/krx-workspace/data
+   ```
+6. **Daily update**: the same two commands. `all` fetches the asset list, the current month
+   (and the previous one in its first days) again, then rebuilds; about 2 minutes. Run it after
+   20:00 New York time (10:00 KST the next morning): before that, today's bar isn't final and is
+   left out.
+
+Try it without an account: `usa-lean --root ~/usa-demo demo` writes **synthetic** demo data
+(tickers DEMO1 ... DEMOE, made-up prices, marked `SYNTHETIC-DEMO-DATA.txt`) and builds it.
+
+### A first US backtest with klean
+
+```bash
+klean create-project UsFirst --template empty
+```
+
+Replace `UsFirst/main.py` with a plain LEAN algorithm (no `krx_models`), e.g.:
+
+```python
+from AlgorithmImports import *
+
+class UsFirst(QCAlgorithm):
+    def initialize(self):
+        self.set_start_date(2017, 1, 1)
+        self.set_cash(100000)
+        self.spy = self.add_equity("SPY", Resolution.DAILY).symbol
+
+    def on_data(self, data):
+        if not self.portfolio.invested:
+            self.set_holdings(self.spy, 1)
+```
+
+then `klean backtest UsFirst`. Fees are LEAN's default US model (Interactive Brokers' rates).
+
+## Raw files
+
+Under `<root>/raw/alpaca/`, kept exactly as Alpaca sends them, so the build can change without
+downloading again:
+
+| Path | Content |
+|---|---|
+| `assets/{YYYYMM}.json.gz` | every `us_equity` asset, active and inactive (rewritten on each run) |
+| `bars/{YYYY}/{YYYYMM}.csv.gz` | daily bars of every ticker that month: `symbol,date,open,high,low,close,volume,trades,vwap` |
+| `actions/{YYYY}/{YYYYMM}.json.gz` | corporate actions that month, by type (`forward_splits`, `cash_dividends`, `name_changes`, …) |
+
+Bars are requested with `adjustment=raw` (LEAN adjusts with the factor files), `feed=sip` (all
+US exchanges) and `asof=-`: each ticker exactly as it traded, without Alpaca mapping old tickers
+to today's names. Which tickers: listed active assets (not OTC), every inactive asset, and the
+old ticker of every rename (FB, which is no longer an asset).
+
+## Build rules
+
+`usa-lean build` writes `<root>/lean/equity/usa/`:
+
+| Files | Content |
+|---|---|
+| `daily/{ticker}.zip` | every bar under that ticker, raw prices × 10,000 (LEAN's deci-cents) |
+| `map_files/{permtick}.csv` | `date,ticker,exchange`: the first date, then the last date of each ticker the security used; `20501231` while it trades, else its last trading day (LEAN's delisting) |
+| `factor_files/{permtick}.csv` | `date,price factor,split factor,reference price` from splits and cash dividends |
+| `fundamental/coarse/{yyyyMMdd}.csv` | LEAN's coarse universe: `SID,ticker,close,volume,dollar volume,False,price factor,split factor` |
+
+plus `<root>/securities.csv` (each security: tickers, dates, active, exchange, kind, name) and
+`<root>/factor_events.csv` (every split and dividend used, with the day before it).
+
+- **Tickers into securities.** A ticker's bars become one security, cut where the ticker stopped
+  trading for more than 250 trading days, or for more than 20 with the price changing over 2×
+  (a reused ticker). Pieces are joined where Alpaca reports a rename (the old ticker's last bar
+  and the new one's first within 10 trading days). A map file is named after its last ticker; an
+  older security that ended with the same ticker gets `.1`, `.2`, … (LEAN's convention).
+- **Still trading** means: the last ticker is an active Alpaca asset and its last bar is within
+  the last 10 trading days of the data. Otherwise the last bar is the delisting date.
+- **LEAN's security id** (`SID`, e.g. `AAPL R735QTJ8XC9X`) comes from the map file's first ticker
+  and first date, computed like LEAN's `SecurityIdentifier.GenerateEquity`. With history from
+  2016, a company listed earlier gets 2016-01-04 as its first date, so ids differ from
+  QuantConnect's; within this data they are consistent.
+- **Factors.** A split's factor is `old rate / new rate` (4-for-1: 0.25), a cash dividend's
+  `(close − dividend) / close`, each on the last trading day before the ex date with that day's
+  close as the reference price, the factors multiplying back in time (as in
+  [2. Data pipeline](2-data-pipeline.md) for KRX). A split whose price change doesn't match its
+  ratio is still applied and counted as unconfirmed in the build log and `factor_events.csv`.
+- **Coarse universe.** Every security trading that day except warrants, rights, units and
+  preferred shares (by the asset's name); ETFs are in. `HasFundamentalData` is `False`: there are
+  no fundamentals yet, so `Fundamental` fields such as market cap are empty.
+
+## Limitations
+
+- **History starts in January 2016** (Alpaca's free history). Before that, phase 3 adds reading
+  your own QuoteMedia files.
+- Spin-offs, stock dividends and mergers don't adjust prices yet; only splits and cash dividends do.
+- No market cap or other fundamentals until phase 2 (SEC EDGAR).
+- The rules above are checked on the synthetic demo and in unit tests; the first real download
+  is the real test (watch `unconfirmed_splits` and `renames_joined` vs `renames_reported` in the
+  build log).
+- Holidays and trading hours are LEAN's own (`Equity-usa-[*]`); nothing is added to LEAN's
+  config files.
+
+## Terms
+
+The data comes from your Alpaca account and is for your own use: don't redistribute it or commit
+it. `lean-install` copies it into a LEAN data folder on your machine only.
+
+## Tests
+
+- `tests/test_usa_alpaca.py`: the client against a fake Alpaca (keys, pages, a rejected symbol,
+  `asof=-`, months and resuming) and a guard that the code never names Alpaca's real-money host.
+- `tests/test_usa_build.py`: LEAN ids against LEAN's own (AAPL, A), factor rows, gaps, and the
+  demo build (rename, reused ticker, delisting, splits, coarse files, rebuilds, `lean-install`).
+- `tests/e2e-demo.sh`, step "US data": a plain LEAN backtest on the demo must see the rename,
+  both splits, dividends, the delisting and the coarse universe, with adjusted prices continuous
+  across the split.
