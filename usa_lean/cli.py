@@ -10,7 +10,7 @@ import requests
 import urllib3
 
 from krx_lean.client import redact
-from usa_lean import alpaca, build, demo, install
+from usa_lean import alpaca, build, demo, install, quotemedia
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,6 +49,9 @@ def _main(argv: list[str] | None = None) -> int:
     sub.add_parser("all", help="assets, actions, bars (new months only) and build: the daily update")
     sub.add_parser("build", help="turn the raw files into LEAN data under <root>/lean/equity/usa")
     sub.add_parser("demo", help="SYNTHETIC demo data (made-up prices, no account) + build: for trying usa-lean and for tests")
+    qm = sub.add_parser("compare-quotemedia", help="compare the build with your QuoteMedia files where both have "
+                        "data: month-to-month adjusted returns, and tickers missing here (reads the file once, a few minutes)")
+    qm.add_argument("prices", type=Path, help="QUOTEMEDIA_PRICES.csv")
     li = sub.add_parser("lean-install", help="copy lean/equity/usa into a LEAN Data folder (a klean workspace's data/)")
     li.add_argument("--lean-data", type=Path, required=True, help="the LEAN Data folder")
     args = p.parse_args(argv)
@@ -68,6 +71,9 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "build":
         build.build(root)
+        return 0
+    if args.cmd == "compare-quotemedia":
+        quotemedia.print_summary(quotemedia.compare(root, args.prices.expanduser()))
         return 0
     if args.cmd == "lean-install":
         install.install(root, args.lean_data.expanduser())

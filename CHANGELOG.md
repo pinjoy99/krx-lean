@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.50 — 2026-12-22
+
+- `usa-lean compare-quotemedia QUOTEMEDIA_PRICES.csv`: checks the US build against your own
+  QuoteMedia files where both have data. Month-to-month adjusted returns of every security (with
+  renames followed), months whose raw prices disagree counted apart, and QuoteMedia tickers with
+  no security here. Reports in `reports/`; see docs/dev/9-usa-data.md.
+
 ## 0.0.49 — 2026-12-22
 
 - **Spin-offs adjust US prices.** From Alpaca's `spin_offs` records (recent years: FNF → FG,

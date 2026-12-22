@@ -168,6 +168,23 @@ plus `<root>/securities.csv` (each security: tickers, dates, active, exchange, k
 The data comes from your Alpaca account and is for your own use: don't redistribute it or commit
 it. `lean-install` copies it into a LEAN data folder on your machine only.
 
+## Checking against QuoteMedia files
+
+If you have Nasdaq Data Link's QuoteMedia end-of-day files (`QUOTEMEDIA_PRICES.csv`):
+
+```bash
+usa-lean --root ~/usa-data compare-quotemedia ~/usa-data/raw/QUOTEMEDIA_PRICES.csv
+```
+
+It compares each security's adjusted return from the first trading day of one month to the next
+(raw close × the factor files, as LEAN's default adjusted mode) with QuoteMedia's `adj_close`,
+on the ticker the security has at the end of the month (QuoteMedia files a renamed company under
+its newer ticker). A month is compared only when both sources' raw closes agree within 1% at both
+ends, so a reused ticker meaning another company there is counted apart, not as an error. It also
+lists QuoteMedia tickers trading on a checkpoint with no security here. `reports/quotemedia-pairs.csv`
+has every month off by more than 2% with both sources' splits and dividends in it, and
+`reports/quotemedia-missing.csv` the missing tickers. Nothing is changed in the build.
+
 ## Tests
 
 - `tests/test_usa_alpaca.py`: the client against a fake Alpaca (keys, pages, a rejected symbol,
