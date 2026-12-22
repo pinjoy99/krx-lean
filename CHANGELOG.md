@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.60 — 2026-12-22
+
+- Faster US daily update (`klean update data` / `usa-lean all`), with the same output byte for byte:
+  - The build about 1.7 times faster (on a fifth of the real data: 160 s → 92 s for a new
+    day): raw bars parsed without `csv.DictReader`; a zip whose text hasn't changed (delisted
+    tickers, past days' market caps) is not compressed again (`.build-cache/zips.json`); the
+    zips that changed are compressed by several threads; SEC counts looked up once per filing
+    instead of once per row.
+  - Tickers added to the download list (new listings, `add-symbols`) are fetched with one
+    request per 400 tickers over all months on disk, and only months that got bars are rewritten
+    (was: every month re-read and rewritten, about 2.5 s each, 131 months).
+
 ## 0.0.59 — 2026-12-22
 
 - **klean knows markets.** `klean init DIR --market usa` makes a US workspace (a `klean.json`

@@ -423,33 +423,23 @@ def scrape_bars(client: AlpacaClient, root: Path, symbols: list[str] | None = No
         done = (set(fetched_path(root).read_text(encoding="utf-8").split()) if fetched_path(root).exists()
                 else listed_symbols(root))        # what months fetched before 0.0.52 were asked for
         new = [s for s in symbols if s not in done]
-    new_set = set(new)
     recent = (last_day - dt.timedelta(days=RECENT_DAYS)).strftime("%Y%m")
     stats = {"fetched": 0, "skipped": 0, "bars": 0, "symbols": len(symbols), "new_symbols": len(new), "added_to": 0}
     try:   # one request that must work: if Alpaca rejects it, stop instead of skipping every symbol
         client._bars(["SPY"], "2016-01-04", "2016-01-08")
     except BadRequest as e:
         raise AlpacaError(f"Alpaca rejected a daily bars request for SPY ({e}): run `usa-lean check`") from e
-    for month in months(max(start or FIRST_MONTH, FIRST_MONTH), end or last_day.strftime("%Y%m")):
+    wanted = list(months(max(start or FIRST_MONTH, FIRST_MONTH), end or last_day.strftime("%Y%m")))
+    on_disk = [m for m in wanted if m < recent and not force and bars_path(root, m).exists()]
+    if new and on_disk:
+        added_to, n = backfill(client, root, new, on_disk, last_day)
+        stats["added_to"] += added_to
+        stats["bars"] += n
+    for month in wanted:
         path = bars_path(root, month)
         first, last = month_range(month, last_day)
-        if path.exists() and not force and month < recent:
-            if not new:
-                stats["skipped"] += 1
-                continue
-            have = read_bars(path)
-            if any(r["symbol"] in new_set for r in have):   # filled in by an interrupted earlier run
-                stats["skipped"] += 1
-                continue
-            added: list[dict] = []
-            for i in range(0, len(new), BATCH):
-                added += client.bars(new[i:i + BATCH], first, last)
-            asked = set(new)        # rows of these from an interrupted earlier run are replaced
-            write_bars(path, [r for r in have if r["symbol"] not in asked] + added)
-            _save_rejected(client, root)
-            stats["added_to"] += 1
-            stats["bars"] += len(added)
-            log.info("bars: %s: %d bars of %d tickers added", month, len(added), len({r["symbol"] for r in added}))
+        if month in on_disk:
+            stats["skipped"] += 1
             continue
         rows: list[dict] = []
         for i in range(0, len(symbols), BATCH):
@@ -465,6 +455,51 @@ def scrape_bars(client: AlpacaClient, root: Path, symbols: list[str] | None = No
         fetched_path(root).write_text("".join(f"{s}\n" for s in symbols), encoding="utf-8")
     log.info("bars: %s", stats)
     return stats
+
+
+BACKFILL_FLUSH = 2_000_000      # bars held in memory before they are written into the months
+
+
+def backfill(client: AlpacaClient, root: Path, new: list[str], on_disk: list[str], last_day: dt.date) -> tuple[int, int]:
+    """Bars of tickers added to the list (``new``) for the months already on disk: one request
+    per batch of tickers over all those months (Alpaca pages through them), not one per month,
+    then only the months that got bars are rewritten. A ticker's rows already in a month (from an
+    interrupted earlier run) are replaced. Returns (months rewritten, bars added)."""
+    first, last = month_range(on_disk[0], last_day)[0], month_range(on_disk[-1], last_day)[1]
+    have = set(on_disk)
+    pending: dict[str, list[dict]] = {}
+    asked: set[str] = set()
+    touched: set[str] = set()
+    total = held = 0
+
+    def flush() -> None:
+        nonlocal held
+        for month, rows in sorted(pending.items()):
+            path = bars_path(root, month)
+            write_bars(path, [r for r in read_bars(path) if r["symbol"] not in asked] + rows)
+            touched.add(month)
+        log.info("bars: %d new tickers so far: %d bars written into %d months", len(asked), held, len(pending))
+        pending.clear()
+        asked.clear()
+        held = 0
+
+    for i in range(0, len(new), BATCH):
+        batch = new[i:i + BATCH]
+        rows = client.bars(batch, first, last)
+        asked.update(batch)
+        for r in rows:
+            if r["date"][:6] in have:
+                pending.setdefault(r["date"][:6], []).append(r)
+                held += 1
+                total += 1
+        _save_rejected(client, root)
+        if held >= BACKFILL_FLUSH:
+            flush()
+    if pending or asked:
+        flush()
+    log.info("bars: %d tickers added to the list: %d bars in %d of the %d months on disk",
+             len(new), total, len(touched), len(on_disk))
+    return len(touched), total
 
 
 # ---- a check of what this account gets, before a long download

@@ -297,6 +297,9 @@ class SharesSeries:
         points.sort()
         self.points = points
         self.avail = [p[0] for p in points]
+        # the last day each count is used: MAX_AGE_DAYS after it became available
+        self.expires = [(dt.date(int(a[:4]), int(a[4:6]), int(a[6:])) + dt.timedelta(days=MAX_AGE_DAYS)).strftime("%Y%m%d")
+                        for a in self.avail]
 
     def published_between(self, first: str, last: str) -> int:
         return bisect.bisect_right(self.avail, last) - bisect.bisect_left(self.avail, first)
@@ -306,6 +309,7 @@ class SharesSeries:
         i = bisect.bisect_right(self.avail, day) - 1
         if i < 0:
             return None
-        avail, asof, value, is_float = self.points[i]
-        age = (dt.date(int(day[:4]), int(day[4:6]), int(day[6:])) - dt.date(int(avail[:4]), int(avail[4:6]), int(avail[6:]))).days
-        return (asof, value, is_float) if age <= MAX_AGE_DAYS else None
+        if day > self.expires[i]:
+            return None
+        _, asof, value, is_float = self.points[i]
+        return asof, value, is_float

@@ -185,7 +185,16 @@ usa-lean --root ~/usa-data bars
 `add-symbols` takes one ticker a line, or a CSV with a `ticker` or `symbol` column (QuoteMedia's
 `BRK_B` is read as `BRK.B`; its preferred shares, warrants and units are left out). Whenever the
 list grows, `bars` fetches the new tickers for every month already on disk (`bars/symbols.txt`
-holds the tickers those months were asked for), then the build picks them up.
+holds the tickers those months were asked for): one request per 400 tickers over all those
+months, then only the months that got bars are rewritten (a new listing has none). Then the
+build picks them up.
+
+The build reads every raw month each time (the price factors in LEAN's coarse files change
+whenever a dividend or split arrives, so past days are rewritten anyway), but skips work that
+can't have changed: `.build-cache/zips.json` holds a hash of each zip's text, so a zip whose text
+is the same (a delisted ticker, a past day's market caps) isn't compressed again; the zips that
+did change are compressed by several threads. Deleting `.build-cache/` only makes the next build
+slower.
 
 ## Build rules
 

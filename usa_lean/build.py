@@ -26,12 +26,17 @@ are joined where Alpaca reports a rename (FB -> META in June 2022).
 from __future__ import annotations
 
 import bisect
+import concurrent.futures
 import csv
 import datetime as dt
 import gzip
+import hashlib
 import io
+import json
 import logging
 import math
+import operator
+import os
 import re
 import shutil
 from array import array
@@ -124,16 +129,96 @@ def stage_bars(root: Path, stage: Path) -> list[str]:
         lines: dict[str, list[str]] = {}
         for path in sorted(year_dir.glob("*.csv.gz")):
             with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
-                for r in csv.DictReader(f):
-                    if not r["close"]:
+                for symbol, d, o, h, lo, c, v in _bar_fields(f):
+                    if not c:
                         continue
-                    lines.setdefault(r["symbol"], []).append(
-                        f"{r['date']},{r['open']},{r['high']},{r['low']},{r['close']},{int(float(r['volume'] or 0))}\n")
-                    calendar.add(r["date"])
+                    lines.setdefault(symbol, []).append(f"{d},{o},{h},{lo},{c},{int(float(v or 0))}\n")
+                    calendar.add(d)
         for ticker, ls in lines.items():
             with open(stage / f"{file_name(ticker)}.csv", "a", encoding="utf-8") as f:
                 f.writelines(ls)
     return sorted(calendar)
+
+
+def _bar_fields(f):
+    """(symbol, date, open, high, low, close, volume) of each row of a raw bars file: a plain split
+    (several times faster than csv.DictReader), csv's parser for a line with quotes."""
+    header = next(csv.reader([f.readline()]))
+    pick = operator.itemgetter(*(header.index(k) for k in ("symbol", "date", "open", "high", "low", "close", "volume")))
+    n = len(header)
+    for line in f:
+        line = line.rstrip("\r\n")
+        if not line:
+            continue
+        c = next(csv.reader([line])) if '"' in line else line.split(",")
+        if len(c) < n:
+            c += [""] * (n - len(c))
+        yield pick(c)
+
+
+def load_closes(stage: Path, ticker: str) -> list[tuple[str, float, int]]:
+    """(date, close, volume) of a staged ticker: ``load_staged`` without open, high and low."""
+    bars: dict[str, tuple[str, float, int]] = {}
+    with open(stage / f"{file_name(ticker)}.csv", encoding="utf-8") as f:
+        for line in f:
+            d, _, _, _, c, v = line.rstrip("\n").split(",")
+            bars[d] = (d, float(c), int(v))
+    return [bars[d] for d in sorted(bars)]
+
+
+class ZipCache:
+    """Content hashes of the zips the last build wrote (``.build-cache/zips.json``): a zip whose
+    text is unchanged is neither compressed nor compared again. Its size is checked too, so a
+    file changed or removed by hand is written again. Zips that must be written are compressed
+    by a few threads (zlib releases the GIL): the same bytes, in a fraction of the time."""
+
+    MAX_PENDING = 64
+
+    def __init__(self, root: Path):
+        workers = max(1, min(8, (os.cpu_count() or 1)))
+        self.pool = concurrent.futures.ThreadPoolExecutor(workers, thread_name_prefix="zip")
+        self.pending: list[concurrent.futures.Future] = []
+        self.path = root / ".build-cache" / "zips.json"
+        try:
+            self.old = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.old = {}
+        self.new: dict[str, list] = {}
+        self.base = root
+
+    def write(self, path: Path, member: str, text: str) -> bool:
+        key = str(path.relative_to(self.base))
+        digest = hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest()
+        old = self.old.get(key)
+        if old and old[0] == digest:
+            try:
+                if path.stat().st_size == old[1]:
+                    self.new[key] = old
+                    return False
+            except OSError:
+                pass
+        if len(self.pending) >= self.MAX_PENDING:       # bound the texts held in memory
+            self.pending[0].result()
+            self.pending = [f for f in self.pending if not f.done()]
+        self.pending.append(self.pool.submit(self._write, key, digest, path, member, text))
+        return True
+
+    def _write(self, key: str, digest: str, path: Path, member: str, text: str) -> None:
+        _zip_one(path, member, text)
+        self.new[key] = [digest, path.stat().st_size]
+
+    def wait(self) -> None:
+        for f in self.pending:
+            f.result()                                   # raises a worker's error here
+        self.pending = []
+
+    def save(self) -> None:
+        self.wait()
+        self.pool.shutdown()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.new, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(self.path)
 
 
 def load_staged(stage: Path, ticker: str) -> list[Bar]:
@@ -145,10 +230,13 @@ def load_staged(stage: Path, ticker: str) -> list[Bar]:
     return [bars[d] for d in sorted(bars)]
 
 
-def write_daily(path: Path, ticker: str, bars: list[Bar]) -> bool:
+def write_daily(path: Path, ticker: str, bars: list[Bar], zips: ZipCache | None = None) -> bool:
     lines = [f"{d} 00:00,{round(o * 10000)},{round(h * 10000)},{round(l * 10000)},{round(c * 10000)},{v}"
              for d, o, h, l, c, v in bars]
-    return _zip_one(path, f"{file_name(ticker)}.csv", "\n".join(lines) + "\n")
+    text = "\n".join(lines) + "\n"
+    if zips is not None:
+        return zips.write(path, f"{file_name(ticker)}.csv", text)
+    return _zip_one(path, f"{file_name(ticker)}.csv", text)
 
 
 # ---- corporate actions
@@ -506,6 +594,11 @@ def shares_on(series: list["edgar.SharesSeries"], factor, day: str, close_on=Non
     security's split factors. A public float (dollars) is turned into shares at the security's
     close on its as-of date (``close_on``)."""
     known = next((k for k in (s.on(day) for s in series) if k), None)
+    return shares_from(known, factor, float(factor(day)[1]), close_on)
+
+
+def shares_from(known: tuple | None, factor, sf_day: float, close_on=None) -> int:
+    """``shares_on`` for a count already looked up (``known``) and the day's split factor."""
     if not known:
         return 0
     asof, shares, is_float = known
@@ -514,8 +607,8 @@ def shares_on(series: list["edgar.SharesSeries"], factor, day: str, close_on=Non
         if not close:
             return 0
         shares = shares / close
-    then, now = float(factor(asof)[1]), float(factor(day)[1])
-    return round(shares * now / then) if then else 0
+    then = float(factor(asof)[1])
+    return round(shares * sf_day / then) if then else 0
 
 
 def _cap_stats(cap: dict, have_sec: bool) -> dict | str:
@@ -554,6 +647,7 @@ def build(root: Path) -> dict:
     index = {d: i for i, d in enumerate(calendar)}
     tickers = sorted(p.stem for p in stage.glob("*.csv"))
     lean = root / "lean" / "equity" / MARKET
+    zips = ZipCache(root)
     assets = alpaca.latest_assets(root)
     actions = load_actions(root)
     splits, dividends, renames = split_events(actions), dividend_events(actions), rename_events(actions)
@@ -566,7 +660,7 @@ def build(root: Path) -> dict:
     for fname in tickers:
         bars = load_staged(stage, fname)
         ticker = fname.upper()   # Alpaca's tickers are upper case
-        write_daily(lean / "daily" / f"{fname}.zip", ticker, bars)
+        write_daily(lean / "daily" / f"{fname}.zip", ticker, bars, zips)
         daily_keep.add(f"{fname}.zip")
         days[ticker] = array("H", (index[b[0]] for b in bars))
         cuts[ticker] = gap_cuts(bars, index)
@@ -598,7 +692,7 @@ def build(root: Path) -> dict:
            "dollar_volume": 0.0, "dollar_volume_with_cap": 0.0}
     split_use = {"yes": 0, "moved": 0, "as spin-off": 0, "skipped": 0}
     n_spin = 0
-    cache: dict[str, list[Bar]] = {}
+    cache: dict[str, list[tuple[str, float, int]]] = {}
     for sec in secs:
         life: list[tuple[str, str, float, int]] = []    # date, ticker, close, volume
         sp: list[tuple[str, float]] = []
@@ -607,8 +701,8 @@ def build(root: Path) -> dict:
         for seg in sec.segments:
             if seg.ticker not in cache:
                 cache.clear()
-                cache[seg.ticker] = load_staged(stage, file_name(seg.ticker))
-            for d, _, _, _, c, v in cache[seg.ticker]:
+                cache[seg.ticker] = load_closes(stage, file_name(seg.ticker))
+            for d, c, v in cache[seg.ticker]:
                 if seg.first <= d <= seg.last:
                     life.append((d, seg.ticker, c, v))
         for ticker, lo, hi in event_windows(sec):
@@ -650,15 +744,29 @@ def build(root: Path) -> dict:
             i = bisect.bisect_right(dates, day) - 1
             return life[max(i, 0)][2] if life else None
         factor = factors_on(rows)
+        fdates = [r[0] for r in rows]
+        j, last_row = 0, len(rows) - 1
+        cik_text = cik or ""
+        memo_key, memo = None, 0                 # shares change only with a count or a split
         for d, t, c, v in life:
             year = d[:4]
             if year not in handles:
                 handles[year] = open(coarse_stage / f"{year}.csv", "w", encoding="utf-8")
                 uhandles[year] = open(universe_stage / f"{year}.csv", "w", encoding="utf-8")
-            pf, sf = factor(d)
-            handles[year].write(f"{d},{the_sid},{t},{_fmt(c)},{v},{round(c * v)},False,{pf},{sf}\n")
-            shares = shares_on(series, factor, d, close_on) if series else 0
-            uhandles[year].write(f"{d},{the_sid},{t},{_fmt(c)},{v},{round(c * v)},{round(c * shares)},{shares},{cik or ''}\n")
+            # factors_on(rows)(d), stepping forward (life is in date order)
+            while j < last_row and fdates[j] < d:
+                j += 1
+            pf, sf = (rows[j][1], rows[j][2]) if rows else ("1", "1")
+            cs, dollars = _fmt(c), round(c * v)
+            handles[year].write(f"{d},{the_sid},{t},{cs},{v},{dollars},False,{pf},{sf}\n")
+            if series:
+                known = next((k for k in (x.on(d) for x in series) if k), None)
+                if (known, sf) != memo_key:
+                    memo_key, memo = (known, sf), shares_from(known, factor, float(sf), close_on)
+                shares = memo
+            else:
+                shares = 0
+            uhandles[year].write(f"{d},{the_sid},{t},{cs},{v},{dollars},{round(c * shares)},{shares},{cik_text}\n")
             cap["rows"] += 1
             cap["dollar_volume"] += c * v
             if shares:
@@ -692,9 +800,10 @@ def build(root: Path) -> dict:
                 by_day.setdefault(d, []).append(rest)
         for d, lines in by_day.items():
             lines.sort()
-            _zip_one(universe_dir / f"{d}.zip", f"{d}.csv", UNIVERSE_HEADER + "".join(lines))
+            zips.write(universe_dir / f"{d}.zip", f"{d}.csv", UNIVERSE_HEADER + "".join(lines))
             keep_universe.add(f"{d}.zip")
 
+    zips.wait()
     pruned = (prune(universe_dir, "*.zip", keep_universe) + prune(lean / "daily", "*.zip", daily_keep) + prune(lean / "map_files", "*.csv", keep_map)
               + prune(lean / "factor_files", "*.csv", keep_factor) + prune(coarse_dir, "*.csv", keep_coarse))
     buf = io.StringIO()
@@ -706,6 +815,7 @@ def build(root: Path) -> dict:
     if (root / demo.MARKER).exists():
         shutil.copy(root / demo.MARKER, lean / demo.MARKER)
     shutil.rmtree(stage.parent, ignore_errors=True)
+    zips.save()
     stats = {"tickers": len(tickers), "securities": len(secs), "active": sum(s.active for s in secs),
              "renames_joined": n_joined, "renames_reported": len(renames), "factor_files": len(keep_factor),
              "splits": split_use, "spin_offs": n_spin, "market_caps": _cap_stats(cap, companies.ok), "coarse_days": len(keep_coarse), "removed": pruned,

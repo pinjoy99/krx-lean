@@ -1,6 +1,7 @@
 """usa-lean build: LEAN security identifiers, factor rows, ticker histories into securities (gaps,
 renames, reused tickers), the files written from the synthetic demo, and lean-install."""
 
+import io
 import tempfile
 import unittest
 import zipfile
@@ -103,6 +104,36 @@ class UnitsTest(unittest.TestCase):
             values = build.spin_off_values(build.spin_off_events(actions), stage, ["20221130", "20221201", "20221202"])
         self.assertEqual(list(values), ["FNF"])
         self.assertAlmostEqual(values["FNF"][0][1], 0.068 * 30.5)
+
+    def test_zip_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "lean" / "x.zip"
+            z = build.ZipCache(root)
+            self.assertTrue(z.write(path, "x.csv", "a\n"))
+            z.save()
+            mtime = path.stat().st_mtime_ns
+            z = build.ZipCache(root)
+            self.assertFalse(z.write(path, "x.csv", "a\n"))                 # unchanged: not compressed again
+            z.save()
+            self.assertEqual(path.stat().st_mtime_ns, mtime)
+            path.write_bytes(b"edited by hand")
+            z = build.ZipCache(root)
+            self.assertTrue(z.write(path, "x.csv", "a\n"))                  # size differs: written again
+            z.save()
+            path.unlink()
+            z = build.ZipCache(root)
+            z.write(path, "x.csv", "a\n")
+            z.save()
+            with zipfile.ZipFile(path) as f:
+                self.assertEqual(f.read("x.csv"), b"a\n")
+
+    def test_raw_bar_fields(self):
+        f = io.StringIO('symbol,date,open,high,low,close,volume,trades,vwap\nAAA,20160104,1,2,0.5,1.5,100.0,3,1.2\n'
+                        '"B,B",20160104,1,2,0.5,1.5,7,,\nCCC,20160104,1,2,0.5\n')
+        self.assertEqual(list(build._bar_fields(f)), [("AAA", "20160104", "1", "2", "0.5", "1.5", "100.0"),
+                                                      ("B,B", "20160104", "1", "2", "0.5", "1.5", "7"),
+                                                      ("CCC", "20160104", "1", "2", "0.5", "", "")])
 
     def test_an_older_security_does_not_take_todays_asset(self):
         old = build.Segment("PARA", "20160104", "20250806", 2000)       # Paramount, until 2025

@@ -164,6 +164,13 @@ class AlpacaTest(unittest.TestCase):
         qm.write_text("ticker,exchange,company_name\nDLST,NYSE,Delisted Inc\nDLST_P_A,NYSE,Pref\nBRK_B,NYSE,B\n")
         self.assertEqual(alpaca.add_symbols(self.root, qm), 2)
         self.assertEqual(alpaca.extra_symbols_path(self.root).read_text().split(), ["BRK.B", "DLST"])
+        FakeAlpaca.state["calls"].clear()
+        alpaca.scrape_bars(self.client, self.root, last_day=last_day)
+        sweep = [q for p, q in FakeAlpaca.state["calls"] if p == "/v2/stocks/bars" and "DLST" in q["symbols"]
+                 and q["start"] < "2016-03"]                  # (March, the recent month, is fetched whole)
+        # one request over January and February (the months on disk), not one per month
+        self.assertEqual([(q["start"], q["end"][:10]) for q in sweep], [("2016-01-01", "2016-02-29")])
+        alpaca.fetched_path(self.root).unlink()
         for _ in range(2):      # again, as after an interrupted run: no duplicate rows
             alpaca.fetched_path(self.root).unlink(missing_ok=True) if _ else None
             stats = alpaca.scrape_bars(self.client, self.root, last_day=last_day)
@@ -173,7 +180,7 @@ class AlpacaTest(unittest.TestCase):
         self.assertIn("DLST", alpaca.fetched_path(self.root).read_text().split())
         alpaca.fetched_path(self.root).unlink()     # as after an interrupted run: January is done
         stats = alpaca.scrape_bars(self.client, self.root, last_day=last_day)
-        self.assertEqual(stats["added_to"], 1)      # February only (DLST had no February bars)
+        self.assertEqual(stats["added_to"], 1)      # January only (DLST had no February bars)
         stats = alpaca.scrape_bars(self.client, self.root, last_day=last_day)
         self.assertEqual((stats["new_symbols"], stats["added_to"]), (0, 0))
 
