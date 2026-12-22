@@ -31,8 +31,10 @@ import datetime as dt
 import gzip
 import io
 import logging
+import math
 import re
 import shutil
+from array import array
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -49,6 +51,15 @@ LONG_GAP = 250
 SHORT_GAP = 20
 # A rename joins the old ticker's last bar and the new ticker's first within this many trading days.
 RENAME_WINDOW = 10
+# Alpaca dates some renames weeks after the new ticker started trading (CBS -> VIAC: 48 trading
+# days): the new ticker's first bar is looked for this many trading days before the rename date.
+RENAME_LAG = 60
+# A split is applied on the day the price moves by about its ratio, looked for this many trading
+# days before and after Alpaca's ex date; a split with no such move is skipped.
+SPLIT_SEARCH = (3, 5)
+# A security of fewer bars than this that isn't trading at the end of the data is left out (a stray
+# bar of an old ticker on the day of a handover).
+MIN_BARS = 3
 # A security whose last ticker is an active Alpaca asset still trades if its last bar is this
 # recent (trading days before the newest day in the data); else its last bar is its delisting.
 ACTIVE_WINDOW = 10
@@ -205,6 +216,7 @@ class Segment:
     ticker: str
     first: str
     last: str
+    bars: int = 0
     nxt: "Segment | None" = None
     prev: "Segment | None" = None
 
@@ -229,37 +241,68 @@ class Security:
         return self.segments[-1].ticker
 
 
-def split_at_gaps(bars: list[Bar], index: dict[str, int]) -> list[tuple[int, int]]:
-    """[(start, end)] slices of ``bars`` that are one security each (see LONG_GAP)."""
-    out, start = [], 0
+def gap_cuts(bars: list[Bar], index: dict[str, int]) -> set[int]:
+    """Bar positions where a reused ticker starts another security (see LONG_GAP)."""
+    out = set()
     for i in range(1, len(bars)):
         gap = index[bars[i][0]] - index[bars[i - 1][0]]
         before, after = bars[i - 1][4], bars[i][1] or bars[i][4]
         jump = before > 0 and after > 0 and not 0.5 <= after / before <= 2
         if gap > LONG_GAP or (gap > SHORT_GAP and jump):
-            out.append((start, i))
-            start = i
-    out.append((start, len(bars)))
+            out.add(i)
     return out
 
 
-def link_renames(segments: dict[str, list[Segment]], renames: list[tuple[str, str, str]],
-                 calendar: list[str]) -> int:
-    """Join the old ticker's segment that ends near each rename date to the new ticker's segment
-    that starts right after it. Returns the number of joins."""
-    index = {d: i for i, d in enumerate(calendar)}
-    n = 0
-    for d, old, new in renames:
-        at = min(bisect.bisect_left(calendar, d), len(calendar) - 1)
-        olds = [s for s in segments.get(old, []) if s.nxt is None and abs(index[s.last] - at) <= RENAME_WINDOW]
-        if not olds:
+def slices(n: int, cuts: set[int]) -> list[tuple[int, int]]:
+    """[(start, end)] of ``n`` bars cut before each position in ``cuts``."""
+    starts = sorted({0} | {c for c in cuts if 0 < c < n})
+    return list(zip(starts, starts[1:] + [n]))
+
+
+def rename_switches(days: dict[str, "array"], renames: list[tuple[str, str, str]]) -> tuple[dict[str, set[int]], list[tuple[str, int, str, int]]]:
+    """Where each rename switched tickers, from the bars: (cuts, links).
+
+    ``days`` holds each ticker's trading days as calendar positions. The switch day is the new
+    ticker's first bar near the rename date: within RENAME_LAG trading days before it (a rename
+    Alpaca dates late) or, when the new ticker was already trading (an acquirer taking over the
+    target's ticker: New Media -> GCI, Gardner Denver -> IR), on the rename date. The old ticker's
+    last bar must come at most RENAME_WINDOW trading days before the switch.
+
+    ``cuts``: ticker -> bar positions where another security starts (the old ticker's next bar,
+    when a new company takes the ticker over; the new ticker's switch day, when its earlier bars
+    were another company's). ``links``: (old ticker, its last day, new ticker, its first day)."""
+    cuts: dict[str, set[int]] = {}
+    links = []
+    for at, old, new in renames:
+        od, nd = days.get(old), days.get(new)
+        if not od or not nd:
             continue
-        o = min(olds, key=lambda s: abs(index[s.last] - at))
-        news = [s for s in segments.get(new, []) if s.prev is None and s.first > o.last
-                and index[s.first] - index[o.last] <= RENAME_WINDOW]
-        if news:
-            s = min(news, key=lambda s: s.first)
-            o.nxt, s.prev = s, o
+        k = bisect.bisect_left(nd, at - RENAME_LAG)
+        if k == len(nd) or nd[k] > at + RENAME_WINDOW:
+            continue
+        if k > 0 and nd[k] - nd[k - 1] <= RENAME_WINDOW:     # already trading: taken over on the date
+            k = bisect.bisect_left(nd, at)
+            if k == len(nd) or nd[k] > at + RENAME_WINDOW:
+                continue
+        switch = nd[k]
+        j = bisect.bisect_left(od, switch) - 1
+        if j < 0 or switch - od[j] > RENAME_WINDOW:
+            continue
+        cuts.setdefault(old, set()).add(j + 1)
+        cuts.setdefault(new, set()).add(k)
+        links.append((old, od[j], new, switch))
+    return cuts, links
+
+
+def link_segments(segments: dict[str, list[Segment]], links: list[tuple[str, int, str, int]],
+                  calendar: list[str]) -> int:
+    """Join the segments the rename links name. Returns the number of joins."""
+    n = 0
+    for old, last, new, first in links:
+        o = next((x for x in segments.get(old, []) if x.last == calendar[last]), None)
+        t = next((x for x in segments.get(new, []) if x.first == calendar[first]), None)
+        if o and t and o.nxt is None and t.prev is None and o is not t:
+            o.nxt, t.prev = t, o
             n += 1
     return n
 
@@ -267,19 +310,20 @@ def link_renames(segments: dict[str, list[Segment]], renames: list[tuple[str, st
 def securities_from(segments: dict[str, list[Segment]], assets: dict | None, calendar: list[str]) -> list[Security]:
     """Chains of segments as securities, with permticks, asset records and active flags."""
     chains = []
+    recent = calendar[-ACTIVE_WINDOW] if len(calendar) >= ACTIVE_WINDOW else (calendar[0] if calendar else "")
     for segs in segments.values():
         for s in segs:
             if s.prev is None:
                 chain = [s]
                 while chain[-1].nxt is not None:
                     chain.append(chain[-1].nxt)
-                chains.append(Security(chain))
+                if sum(x.bars for x in chain) >= MIN_BARS or chain[-1].last >= recent:
+                    chains.append(Security(chain))
     active, inactive = {}, {}
     for a in (assets or {}).get("active", []):
         active.setdefault(a["symbol"], a)
     for a in (assets or {}).get("inactive", []):
         inactive.setdefault(a["symbol"], a)
-    recent = calendar[-ACTIVE_WINDOW] if len(calendar) >= ACTIVE_WINDOW else (calendar[0] if calendar else "")
     by_ticker: dict[str, list[Security]] = {}
     for sec in chains:
         by_ticker.setdefault(sec.ticker, []).append(sec)
@@ -321,14 +365,21 @@ def factor_rows(bars: list[tuple[str, float]], splits: list[tuple[str, float]],
             i = bisect.bisect_left(dates, ex)          # first bar on or after the ex date
             if i == 0 or i == len(dates):
                 continue
+            if kind == "split":
+                j = split_day(bars, i, value)
+                if j is None:
+                    used.append({"type": "split", "date": dates[i], "cum_date": dates[i - 1], "ratio": value,
+                                 "applied": "skipped"})
+                    continue
+                cum, close = bars[j - 1]
+                ev = events.setdefault(cum, {"split": 1.0, "price": 1.0, "ref": close})
+                ev["split"] *= value
+                used.append({"type": "split", "date": dates[j], "cum_date": cum, "ratio": value,
+                             "applied": "yes" if j == i else "moved"})
+                continue
             cum, close = bars[i - 1]
             ev = events.setdefault(cum, {"split": 1.0, "price": 1.0, "ref": close})
-            if kind == "split":
-                ev["split"] *= value
-                implied = bars[i][1] / close if close else 0
-                used.append({"type": "split", "date": dates[i], "cum_date": cum, "ratio": value,
-                             "confirmed": 0.5 <= implied / value <= 2 if value else False})
-            elif 0 < value < close:
+            if 0 < value < close:
                 ev["price"] *= (close - value) / close
                 used.append({"type": "dividend", "date": dates[i], "cum_date": cum,
                              "ratio": (close - value) / close, "amount": value})
@@ -346,6 +397,21 @@ def factor_rows(bars: list[tuple[str, float]], splits: list[tuple[str, float]],
         rows.insert(0, [dates[0], rows[0][1], rows[0][2], "0"])
     rows.append([FAR_FUTURE, "1", "1", "0"])
     return rows, used
+
+
+def split_day(bars: list[tuple[str, float]], i: int, ratio: float) -> int | None:
+    """The bar on which a split of ``ratio`` (price after / price before) shows: the one nearest
+    ``i`` (Alpaca's ex date) within SPLIT_SEARCH whose close moved by about the ratio, or None.
+    About: within half the split's size on a log scale (at least 10%), so a 3-for-2 split needs a
+    drop of 19-45%, and a 1-for-216 reverse split a rise of 15-3,200x."""
+    want = math.log(ratio)
+    tolerance = max(abs(want) / 2, 0.1)
+    before, after = SPLIT_SEARCH
+    for j in sorted(range(max(1, i - before), min(len(bars), i + after + 1)), key=lambda j: (abs(j - i), j)):
+        prev, cur = bars[j - 1][1], bars[j][1]
+        if prev > 0 and cur > 0 and abs(math.log(cur / prev) - want) <= tolerance:
+            return j
+    return None
 
 
 def factors_on(rows: list[list[str]]):
@@ -394,27 +460,36 @@ def build(root: Path) -> dict:
     actions = load_actions(root)
     splits, dividends, renames = split_events(actions), dividend_events(actions), rename_events(actions)
 
-    # 1. each ticker's daily file, and its bars cut into segments
-    segments: dict[str, list[Segment]] = {}
+    # 1. each ticker's daily file; its trading days and where a long gap cuts it
+    days: dict[str, array] = {}
+    cuts: dict[str, set[int]] = {}
     daily_keep: set[str] = set()
     for fname in tickers:
         bars = load_staged(stage, fname)
         ticker = fname.upper()   # Alpaca's tickers are upper case
         write_daily(lean / "daily" / f"{fname}.zip", ticker, bars)
         daily_keep.add(f"{fname}.zip")
-        segments[ticker] = [Segment(ticker, bars[a][0], bars[b - 1][0]) for a, b in split_at_gaps(bars, index)]
-    n_joined = link_renames(segments, renames, calendar)
+        days[ticker] = array("H", (index[b[0]] for b in bars))
+        cuts[ticker] = gap_cuts(bars, index)
+    # 2. renames: cut at each switch, then join old -> new
+    rename_cuts, links = rename_switches(days, [(bisect.bisect_left(calendar, d), o, n) for d, o, n in renames])
+    for ticker, cs in rename_cuts.items():
+        cuts[ticker] |= cs
+    segments = {t: [Segment(t, calendar[d[a]], calendar[d[b - 1]], b - a) for a, b in slices(len(d), cuts[t])]
+                for t, d in days.items()}
+    del days
+    n_joined = link_segments(segments, links, calendar)
     secs = securities_from(segments, assets, calendar)
 
-    # 2. map files, factor files and coarse lines per security
+    # 3. map files, factor files and coarse lines per security
     coarse_stage = stage.parent / "usa_coarse"
     coarse_stage.mkdir(parents=True, exist_ok=True)
     handles: dict[str, io.TextIOWrapper] = {}
     audit = io.StringIO()
-    audit.write("permtick,type,date,cum_date,ratio,amount,confirmed\n")
+    audit.write("permtick,type,date,cum_date,ratio,amount,applied\n")
     keep_map, keep_factor = set(), set()
     sec_rows = []
-    unconfirmed = 0
+    split_use = {"yes": 0, "moved": 0, "skipped": 0}
     cache: dict[str, list[Bar]] = {}
     for sec in secs:
         life: list[tuple[str, str, float, int]] = []    # date, ticker, close, volume
@@ -437,9 +512,10 @@ def build(root: Path) -> dict:
             write_rows(lean / "factor_files" / f"{name}.csv", rows)
             keep_factor.add(f"{name}.csv")
         for e in used:
-            unconfirmed += e["type"] == "split" and not e["confirmed"]
+            if e["type"] == "split":
+                split_use[e["applied"]] += 1
             audit.write(f"{sec.permtick},{e['type']},{e['date']},{e['cum_date']},{e['ratio']:.10g},"
-                        f"{e.get('amount', '')},{e.get('confirmed', '')}\n")
+                        f"{e.get('amount', '')},{e.get('applied', '')}\n")
         the_sid = sid(sec.segments[0].ticker, sec.first)
         kind = kind_of(sec.ticker, sec.asset.get("name", ""))
         sec_rows.append([sec.permtick, the_sid, ";".join(s.ticker for s in sec.segments), sec.first, sec.last,
@@ -456,7 +532,7 @@ def build(root: Path) -> dict:
     for h in handles.values():
         h.close()
 
-    # 3. coarse universe files, a year at a time
+    # 4. coarse universe files, a year at a time
     coarse_dir = lean / "fundamental" / "coarse"
     keep_coarse: set[str] = set()
     for path in sorted(coarse_stage.glob("*.csv")):
@@ -483,9 +559,10 @@ def build(root: Path) -> dict:
     shutil.rmtree(stage.parent, ignore_errors=True)
     stats = {"tickers": len(tickers), "securities": len(secs), "active": sum(s.active for s in secs),
              "renames_joined": n_joined, "renames_reported": len(renames), "factor_files": len(keep_factor),
-             "unconfirmed_splits": unconfirmed, "coarse_days": len(keep_coarse), "removed": pruned,
+             "splits": split_use, "coarse_days": len(keep_coarse), "removed": pruned,
              "first_date": calendar[0], "last_date": calendar[-1]}
     log.info("build: %s", stats)
-    if unconfirmed:
-        log.warning("build: %d splits whose price change doesn't match the split ratio (see factor_events.csv)", unconfirmed)
+    if split_use["skipped"]:
+        log.warning("build: %d splits skipped: the price never moved by about the split ratio near the ex date "
+                    "(factor_events.csv, applied=skipped)", split_use["skipped"])
     return stats

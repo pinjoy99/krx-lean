@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.47 — 2026-12-22
+
+From the first real US download (3,561 renames, 110 splits that didn't match the prices):
+- **Renames are placed by the bars.** When an acquirer takes over its target's ticker on the
+  rename date (New Media → GCI, Gardner Denver → IR, Cott → PRMW), the ticker's earlier bars stay
+  the target's, a separate security; when a new company takes the old ticker right after (CECO,
+  JAMF), its bars are a separate security too. Renames Alpaca dates weeks late (CBS → VIAC) are
+  found by the new ticker's first bar. Before, both cases left one ticker's history as one company.
+- **Splits are applied on the day the price moves** by about the split ratio (from 3 trading days
+  before to 5 after Alpaca's ex date) and skipped when it never does (ASTI's 5000:1 in 2022 with
+  an unchanged price). `factor_events.csv` says `yes`, `moved` or `skipped`; the build log counts them.
+- A stray security of fewer than 3 bars that no longer trades is left out.
+
 ## 0.0.46 — 2026-12-22
 
 - `usa-lean bars` no longer asks Alpaca for its CUSIP-like placeholder assets (contingent value

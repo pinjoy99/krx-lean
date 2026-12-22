@@ -49,7 +49,7 @@ class UnitsTest(unittest.TestCase):
                                 ["20200828", "0.9803921569", "0.25", "400"],
                                 ["20200901", "0.9803921569", "1", "102"],
                                 ["20501231", "1", "1", "0"]])
-        self.assertTrue(used[0]["confirmed"])
+        self.assertEqual(used[0]["applied"], "yes")
         # an event outside the bars, or a dividend larger than the price, is ignored
         self.assertEqual(build.factor_rows(bars, [("20300101", 0.5)], [("20200827", 500.0)])[0], [])
 
@@ -60,9 +60,40 @@ class UnitsTest(unittest.TestCase):
         def bar(d, c):
             return (d, c, c, c, c, 100)
         same = [bar(days[0], 10.0), bar(days[1], 10.0), bar(days[40], 11.0)]     # short gap, same price
-        self.assertEqual(build.split_at_gaps(same, index), [(0, 3)])
+        self.assertEqual(build.gap_cuts(same, index), set())
         jump = [bar(days[0], 10.0), bar(days[1], 10.0), bar(days[40], 45.0)]     # short gap, a new price level
-        self.assertEqual(build.split_at_gaps(jump, index), [(0, 2), (2, 3)])
+        self.assertEqual(build.gap_cuts(jump, index), {2})
+        self.assertEqual(build.slices(3, {2}), [(0, 2), (2, 3)])
+
+    def test_split_on_the_day_the_price_moves(self):
+        bars = [(f"d{i:02d}", c) for i, c in enumerate([40.0, 41.0, 40.5, 40.0, 10.1, 10.2, 10.0])]
+        self.assertEqual(build.split_day(bars, 4, 0.25), 4)       # on Alpaca's date
+        self.assertEqual(build.split_day(bars, 3, 0.25), 4)       # Alpaca's date a day early
+        flat = [(f"d{i:02d}", 0.06) for i in range(10)]
+        self.assertIsNone(build.split_day(flat, 5, 5000))         # ASTI: the price never moved
+        rows, used = build.factor_rows(flat, [("d05", 5000.0)], [])
+        self.assertEqual((rows, used[0]["applied"]), ([], "skipped"))
+        moved = build.factor_rows(bars, [("d03", 0.25)], [])
+        self.assertEqual((moved[0][1][0], moved[1][0]["applied"]), ("d03", "moved"))   # row on the day before the move
+        three_for_two = [(f"d{i}", c) for i, c in enumerate([30.0, 30.0, 30.3, 30.0])]
+        self.assertIsNone(build.split_day(three_for_two, 2, 2 / 3))   # a 1% move isn't a 3-for-2 split
+
+    def test_rename_switches(self):
+        from array import array
+        r = lambda a, b: array("H", range(a, b))     # trading days a..b-1 as calendar positions
+        # a plain rename (BEMO -> ADME), and one Alpaca dated 48 trading days late (CBS -> VIAC)
+        cuts, links = build.rename_switches({"BEMO": r(0, 100), "ADME": r(101, 200)}, [(101, "BEMO", "ADME")])
+        self.assertEqual(links, [("BEMO", 99, "ADME", 101)])
+        cuts, links = build.rename_switches({"CBS": r(0, 100), "VIAC": r(100, 200)}, [(148, "CBS", "VIAC")])
+        self.assertEqual(links, [("CBS", 99, "VIAC", 100)])
+        # an acquirer taking over the target's ticker (NEWM -> GCI): GCI's earlier bars are cut off
+        cuts, links = build.rename_switches({"NEWM": r(0, 100), "GCI": r(0, 200)}, [(100, "NEWM", "GCI")])
+        self.assertEqual((links, cuts["GCI"]), ([("NEWM", 99, "GCI", 100)], {100}))
+        # a new company taking the old ticker the next day (CECO -> PRDO, then a new CECO)
+        cuts, links = build.rename_switches({"CECO": r(0, 300), "PRDO": r(100, 300)}, [(99, "CECO", "PRDO")])
+        self.assertEqual((links, cuts["CECO"]), ([("CECO", 99, "PRDO", 100)], {100}))
+        # no bars for the new ticker near the date: nothing joined
+        self.assertEqual(build.rename_switches({"A": r(0, 100), "B": r(300, 400)}, [(100, "A", "B")])[1], [])
 
 
 class DemoBuildTest(unittest.TestCase):

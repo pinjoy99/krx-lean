@@ -117,9 +117,17 @@ plus `<root>/securities.csv` (each security: tickers, dates, active, exchange, k
 
 - **Tickers into securities.** A ticker's bars become one security, cut where the ticker stopped
   trading for more than 250 trading days, or for more than 20 with the price changing over 2×
-  (a reused ticker). Pieces are joined where Alpaca reports a rename (the old ticker's last bar
-  and the new one's first within 10 trading days). A map file is named after its last ticker; an
-  older security that ended with the same ticker gets `.1`, `.2`, … (LEAN's convention).
+  (a reused ticker). A map file is named after its last ticker; an older security that ended
+  with the same ticker gets `.1`, `.2`, … (LEAN's convention).
+- **Renames** are placed by the bars, not only by Alpaca's date: the switch day is the new
+  ticker's first bar up to 60 trading days before Alpaca's date (some are dated weeks late: CBS →
+  VIAC), or the date itself when the new ticker was already trading (an acquirer taking over its
+  target's ticker: New Media → GCI, Gardner Denver → IR; GCI's earlier bars stay old Gannett's).
+  The old ticker's last bar must be within 10 trading days before the switch; if the old ticker
+  trades on afterwards, those bars are another company's (CECO → PRDO, then a new CECO). Renames
+  whose new ticker never traded here (called preferred shares, OTC names) join nothing.
+- A security of fewer than 3 bars that no longer trades is left out (a stray bar of an old ticker
+  on a handover day).
 - **Still trading** means: the last ticker is an active Alpaca asset and its last bar is within
   the last 10 trading days of the data. Otherwise the last bar is the delisting date.
 - **LEAN's security id** (`SID`, e.g. `AAPL R735QTJ8XC9X`) comes from the map file's first ticker
@@ -129,8 +137,10 @@ plus `<root>/securities.csv` (each security: tickers, dates, active, exchange, k
 - **Factors.** A split's factor is `old rate / new rate` (4-for-1: 0.25), a cash dividend's
   `(close − dividend) / close`, each on the last trading day before the ex date with that day's
   close as the reference price, the factors multiplying back in time (as in
-  [2. Data pipeline](2-data-pipeline.md) for KRX). A split whose price change doesn't match its
-  ratio is still applied and counted as unconfirmed in the build log and `factor_events.csv`.
+  [2. Data pipeline](2-data-pipeline.md) for KRX). A split is applied on the day the price
+  actually moves by about its ratio (within half its size on a log scale), looked for from 3
+  trading days before to 5 after Alpaca's ex date; a split whose price never moves (ASTI 5000:1
+  in 2022, price unchanged) is skipped. `factor_events.csv` says `yes`, `moved` or `skipped`.
 - **Coarse universe.** Every security trading that day except warrants, rights, units and
   preferred shares (by the asset's name); ETFs are in. `HasFundamentalData` is `False`: there are
   no fundamentals yet, so `Fundamental` fields such as market cap are empty.
@@ -142,8 +152,7 @@ plus `<root>/securities.csv` (each security: tickers, dates, active, exchange, k
 - Spin-offs, stock dividends and mergers don't adjust prices yet; only splits and cash dividends do.
 - No market cap or other fundamentals until phase 2 (SEC EDGAR).
 - The rules above are checked on the synthetic demo and in unit tests; the first real download
-  is the real test (watch `unconfirmed_splits` and `renames_joined` vs `renames_reported` in the
-  build log).
+  is the real test (watch `splits` and `renames_joined` vs `renames_reported` in the build log).
 - Holidays and trading hours are LEAN's own (`Equity-usa-[*]`); nothing is added to LEAN's
   config files.
 
