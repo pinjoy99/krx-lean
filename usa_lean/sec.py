@@ -45,6 +45,8 @@ from pathlib import Path
 
 import requests
 
+from usa_lean import fundamentals
+
 log = logging.getLogger(__name__)
 
 FACTS_URL = "https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip"
@@ -129,17 +131,26 @@ def extract(root: Path) -> dict:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(["cik", "concept", "accn", "end", "filed", "form", "val"])
+    fbuf = io.StringIO()
+    fw = csv.writer(fbuf, lineterminator="\n")
+    fw.writerow(["cik", "field", "avail", "end", "value", "concept"])
+    n_fund = 0
     with zipfile.ZipFile(d / "companyfacts.zip") as z:
         names = [n for n in z.namelist() if n.startswith("CIK") and n.endswith(".json")]
         for i, n in enumerate(names, 1):
-            rows = shares_rows(json.loads(z.read(n)))
-            if rows:
+            facts = json.loads(z.read(n))
+            rows = shares_rows(facts)
+            if rows:      # fundamentals only of companies with shares counts (the ones matched)
                 cik = str(int(n[3:13]))
                 ciks.add(cik)
                 w.writerows([cik, *r] for r in rows)
+                frows = fundamentals.company_rows(facts)
+                fw.writerows([cik, *r] for r in frows)
+                n_fund += bool(frows)
             if i % 2000 == 0:
                 log.info("sec: company facts %d of %d", i, len(names))
     _write_gz(d / "shares.csv.gz", buf.getvalue())
+    _write_gz(d / "fundamentals.csv.gz", fbuf.getvalue())
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(["cik", "name", "former_names", "tickers", "exchanges"])
@@ -150,7 +161,7 @@ def extract(root: Path) -> dict:
             if n in have:
                 w.writerow([cik, *company_row(json.loads(z.read(n)))])
     _write_gz(d / "companies.csv.gz", buf.getvalue())
-    return {"companies_with_shares": len(ciks)}
+    return {"companies_with_shares": len(ciks), "companies_with_fundamentals": n_fund}
 
 
 def _write_gz(path: Path, text: str) -> None:
@@ -165,7 +176,8 @@ def scrape(root: Path, keep: bool = False, max_age_days: int = 7) -> dict:
     """Download the bulk files (when the extract is older than ``max_age_days``) and extract."""
     d = sec_dir(root)
     out = d / "shares.csv.gz"
-    if out.exists() and (dt.datetime.now().timestamp() - out.stat().st_mtime) < max_age_days * 86400:
+    if (out.exists() and (d / "fundamentals.csv.gz").exists()          # (fundamentals: since 0.0.61)
+            and (dt.datetime.now().timestamp() - out.stat().st_mtime) < max_age_days * 86400):
         log.info("sec: the extract is less than %d days old, kept (--force to download again)", max_age_days)
         return {"downloaded": False}
     ua = user_agent()

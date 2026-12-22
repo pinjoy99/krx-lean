@@ -226,7 +226,7 @@ class DemoBuildTest(unittest.TestCase):
         self.assertEqual((before["DEMO2"][6], after["DEMO2"][6]), ("50000000", "200000000"))
         self.assertLess(abs(int(after["DEMO2"][5]) / int(before["DEMO2"][5]) - 1), 0.2)
         self.assertEqual(int(before["DEMO1"][5]), round(float(before["DEMO1"][2]) * 100_000_000))
-        self.assertEqual(before["DEMOE"][5:], ["0", "0", ""])            # an ETF: no SEC company
+        self.assertEqual(before["DEMOE"][5:8], ["0", "0", ""])            # an ETF: no SEC company
         self.assertNotIn("DEMOW", before)                                # no warrants, as in coarse
         rows = {l.split(",")[0]: l.split(",") for l in lines(ROOT / "securities.csv")[1:]}
         # the old DEMO5 by name (SEC has no ticker for it), the new one by ticker
@@ -235,6 +235,11 @@ class DemoBuildTest(unittest.TestCase):
         # the first quarter: no count published yet (DEMO1's first filing is on 2016-02-10)
         self.assertEqual(day("20160104")["DEMO1"][5], "0")
         self.assertNotEqual(day("20160211")["DEMO1"][5], "0")
+        # fundamentals: DEMO1's latest filing (filed 2020-08-10, 100M shares), DEMO2 a loss
+        self.assertEqual(before["DEMO1"][8:], ["2000000000", "200000000", "300000000", "1500000000", "4000000000"])
+        self.assertEqual(int(before["DEMO2"][9]), -50_000_000)
+        self.assertEqual(before["DEMOE"][8:], [""] * 5)
+        self.assertEqual(day("20160104")["DEMO1"][8:], [""] * 5)          # nothing filed yet
 
     def test_rebuild_keeps_unchanged_files(self):
         coarse = self.lean("fundamental", "coarse", "20200102.csv")

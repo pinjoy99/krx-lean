@@ -4,7 +4,8 @@ Copy this file next to your algorithm's main.py (in a klean workspace: into the 
 folder). It reads the data `usa-lean lean-install` puts in <workspace>/data:
 
     data/equity/usa/universe/yyyyMMdd.zip   one row per security that traded that day: sid, ticker,
-                                            close, volume, dollar_volume, market_cap, shares, cik
+                                            close, volume, dollar_volume, market_cap, shares, cik,
+                                            revenue, net_income, operating_cash_flow, equity, assets
 
 market_cap = close x shares outstanding from SEC filings (`usa-lean sec`), known from the day after
 each filing and adjusted for later splits; 0 when no SEC count is known (ETFs, funds, some
@@ -17,6 +18,7 @@ Two ways to select by market cap:
     from usa_models import usa_benchmark, usa_market_caps
     self.add_universe(self.select)                     # select(coarse): see usa_top_market_cap/main.py
     caps = usa_market_caps(coarse_day)                 # {sid: (market_cap, shares, cik)}
+    f = usa_fundamentals(coarse_day)                   # {sid: {"market_cap", "revenue", "equity", ...}}
 
     # simple but slow (every row of every day through Python: ~0.7 s a day for ~12,000 rows)
     from usa_models import UsaUniverseData
@@ -83,6 +85,33 @@ def usa_market_caps(day, data_folder: str = None) -> dict:
     for line in lines[1:]:
         c = line.split(",")
         out[c[0]] = (float(c[5]), float(c[6]), c[7] if len(c) > 7 else "")
+    return out
+
+
+FUNDAMENTALS = ("revenue", "net_income", "operating_cash_flow", "equity", "assets")
+
+
+def usa_fundamentals(day, data_folder: str = None) -> dict:
+    """{security id string: {"market_cap", "shares", "cik", "revenue", "net_income",
+    "operating_cash_flow", "equity", "assets"}} of the universe file for ``day``. US dollars,
+    from SEC filings, as known on that day: revenue, net income and operating cash flow over the
+    last twelve months, equity (book value) and total assets of the latest balance sheet. None
+    when not known (ETFs, foreign companies filing IFRS, before ``usa-lean sec``)."""
+    path = os.path.join(data_folder or _data_folder(), "equity", "usa", "universe", f"{day:%Y%m%d}.zip")
+    if not os.path.exists(path):
+        return {}
+    with zipfile.ZipFile(path) as z:
+        lines = z.read(z.namelist()[0]).decode().splitlines()
+    header = lines[0].split(",")
+    at = {k: header.index(k) for k in FUNDAMENTALS if k in header}
+    out = {}
+    for line in lines[1:]:
+        c = line.split(",")
+        row = {"market_cap": float(c[5]), "shares": float(c[6]), "cik": c[7] if len(c) > 7 else ""}
+        for k in FUNDAMENTALS:
+            i = at.get(k)
+            row[k] = float(c[i]) if i is not None and i < len(c) and c[i] else None
+        out[c[0]] = row
     return out
 
 

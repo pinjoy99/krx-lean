@@ -125,8 +125,46 @@ With `SEC_USER_AGENT` set, `all` refreshes it every two weeks. What it does:
 - **Point in time**: a count is used from the day after its filing date, for at most 400 days, and
   adjusted for splits between its as-of date and the day with the security's own split factors.
 - `lean/equity/usa/universe/yyyyMMdd.zip`, one per trading day:
-  `sid,ticker,close,volume,dollar_volume,market_cap,shares,cik` for every security in the coarse
-  universe (no warrants, rights, units, preferred shares). `market_cap` is 0 where no count is known.
+  `sid,ticker,close,volume,dollar_volume,market_cap,shares,cik,revenue,net_income,operating_cash_flow,equity,assets`
+  for every security in the coarse universe (no warrants, rights, units, preferred shares).
+  `market_cap` is 0 where no count is known; the fundamentals are empty where none is known.
+
+### Fundamentals
+
+The same download (`usa-lean sec`, since 0.0.61) also keeps five values from each company's
+filings, in US dollars, as known on each day (`raw/sec/fundamentals.csv.gz`):
+
+| Column | What | From (us-gaap, the first one the company reports) |
+|---|---|---|
+| `revenue` | last twelve months | `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`, `SalesRevenueNet`, … |
+| `net_income` | last twelve months | `NetIncomeLoss`, `NetIncomeLossAvailableToCommonStockholdersBasic`, `ProfitLoss` |
+| `operating_cash_flow` | last twelve months | `NetCashProvidedByUsedInOperatingActivities`, … |
+| `equity` | latest balance sheet (book value) | `StockholdersEquity`, then including noncontrolling interest |
+| `assets` | latest balance sheet | `Assets` |
+
+- **Last twelve months**: the annual value after a 10-K; after a 10-Q, its year to date + the
+  last fiscal year − the same year to date a year earlier.
+- **Point in time**: from the day after the filing, for at most 400 days; a period keeps the
+  value of the filing that first reported it, not later restatements. A company that changes
+  concepts (to `RevenueFromContract…` in 2018) has one series.
+- **Not covered**: companies filing IFRS (most foreign 20-F filers), values in other currencies,
+  banks that file with bank regulators, and ETFs and funds.
+
+To check a company against its filings:
+
+```bash
+usa-lean --root ~/usa-data fundamentals AAPL        # each value, its period, the day it became known
+```
+
+In an algorithm, `usa_fundamentals(day)` (Python) or `UsaModels.Fundamentals(day)` (C#) reads them,
+for example for price to book or earnings yield:
+
+```python
+from usa_models import usa_fundamentals
+f = usa_fundamentals(coarse[0].time)       # {str(symbol.id): {"market_cap": ..., "revenue": ..., ...}}
+cheap = [sid for sid, x in f.items() if x["equity"] and x["equity"] > 0 and x["market_cap"] > 0
+         and x["market_cap"] / x["equity"] < 1.5]
+```
 
 In an algorithm, copy `examples/python/usa_models.py` next to `main.py`. Select with LEAN's own
 coarse universe (parsed in C#, fast) and read the market caps only on the days you rebalance:

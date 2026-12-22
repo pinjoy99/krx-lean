@@ -45,7 +45,7 @@ from pathlib import Path
 
 from krx_lean.factors import FAR_FUTURE, _fmt, write_rows
 from krx_lean.lean_extras import _zip_one
-from usa_lean import alpaca, demo, sec as edgar
+from usa_lean import alpaca, demo, fundamentals, sec as edgar
 
 log = logging.getLogger(__name__)
 
@@ -585,7 +585,9 @@ def factors_on(rows: list[list[str]]):
 
 # ---- the build
 
-UNIVERSE_HEADER = "sid,ticker,close,volume,dollar_volume,market_cap,shares,cik\n"
+UNIVERSE_HEADER = ("sid,ticker,close,volume,dollar_volume,market_cap,shares,cik,"
+                   + ",".join(fundamentals.NAMES) + "\n")
+NO_FUNDAMENTALS = "," * len(fundamentals.NAMES)
 
 
 def shares_on(series: list["edgar.SharesSeries"], factor, day: str, close_on=None) -> int:
@@ -683,6 +685,9 @@ def build(root: Path) -> dict:
     keep_map, keep_factor = set(), set()
     sec_rows = []
     companies = edgar.Companies(root)
+    fund_path = edgar.sec_dir(root) / "fundamentals.csv.gz"
+    fund = fundamentals.load(fund_path) if companies.ok and fund_path.exists() else {}
+    fund_rows = 0
     names = alpaca.known_names(root)
     old_names = alpaca.known_names(root, assets=False)
     universe_stage = stage.parent / "usa_universe"
@@ -738,6 +743,8 @@ def build(root: Path) -> dict:
         cap["securities_matched"] += cik is not None
         cap["active_matched"] += cik is not None and sec.active
         series = [companies.series[c] for c in ciks]
+        fdays, ftexts = fundamentals.text_steps([fund[c] for c in ciks if c in fund])
+        k, last_k = 0, len(fdays) - 1
         dates = [d for d, _, _, _ in life]
 
         def close_on(day, life=life, dates=dates):
@@ -766,7 +773,15 @@ def build(root: Path) -> dict:
                 shares = memo
             else:
                 shares = 0
-            uhandles[year].write(f"{d},{the_sid},{t},{cs},{v},{dollars},{round(c * shares)},{shares},{cik_text}\n")
+            if last_k:
+                di = int(d)
+                while k < last_k and fdays[k + 1] <= di:
+                    k += 1
+                ftext = ftexts[k]
+                fund_rows += ftext != NO_FUNDAMENTALS
+            else:
+                ftext = NO_FUNDAMENTALS
+            uhandles[year].write(f"{d},{the_sid},{t},{cs},{v},{dollars},{round(c * shares)},{shares},{cik_text}{ftext}\n")
             cap["rows"] += 1
             cap["dollar_volume"] += c * v
             if shares:
@@ -818,7 +833,8 @@ def build(root: Path) -> dict:
     zips.save()
     stats = {"tickers": len(tickers), "securities": len(secs), "active": sum(s.active for s in secs),
              "renames_joined": n_joined, "renames_reported": len(renames), "factor_files": len(keep_factor),
-             "splits": split_use, "spin_offs": n_spin, "market_caps": _cap_stats(cap, companies.ok), "coarse_days": len(keep_coarse), "removed": pruned,
+             "splits": split_use, "spin_offs": n_spin, "market_caps": _cap_stats(cap, companies.ok),
+             "rows_with_fundamentals": f"{100 * fund_rows / max(cap['rows'], 1):.1f}%" if fund else "no SEC fundamentals (usa-lean sec)", "coarse_days": len(keep_coarse), "removed": pruned,
              "first_date": calendar[0], "last_date": calendar[-1]}
     log.info("build: %s", stats)
     if split_use["skipped"]:

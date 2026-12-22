@@ -14,6 +14,44 @@ from krx_lean.client import redact
 from usa_lean import alpaca, build, demo, install, quotemedia, sec
 
 
+def print_fundamentals(root: Path, ticker: str, last: int) -> int:
+    import csv
+    import gzip
+    from usa_lean import fundamentals
+    ticker = sec.norm_ticker(ticker)
+    path = root / "securities.csv"
+    if not path.exists():
+        print(f"no {path}: run `usa-lean build` first")
+        return 1
+    with open(path, newline="", encoding="utf-8") as f:
+        found = [r for r in csv.DictReader(f) if ticker in r["tickers"].split(";")]
+    fpath = sec.sec_dir(root) / "fundamentals.csv.gz"
+    if not fpath.exists():
+        print(f"no {fpath}: run `usa-lean sec --force`")
+        return 1
+    if not found:
+        print(f"{ticker}: no security with this ticker in {path}")
+        return 1
+    with gzip.open(fpath, "rt", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    for sec_row in found:
+        ciks = [c for c in sec_row["cik"].split(";") if c]
+        print(f"{sec_row['permtick']}  {sec_row['name']}  {sec_row['first_date']} → {sec_row['last_date']}  "
+              f"CIK {', '.join(ciks) or 'none (no SEC company matched)'}")
+        for cik in ciks:
+            mine = [r for r in rows if r["cik"] == cik]
+            if not mine:
+                print(f"  CIK {cik}: no fundamentals (not US GAAP, or no US dollar values)")
+            for field in fundamentals.NAMES:
+                pts = [r for r in mine if r["field"] == field][-last:]
+                if not pts:
+                    continue
+                print(f"  {field}  ({'last twelve months' if fundamentals.FIELDS[field][0] == 'flow' else 'balance sheet'})")
+                for r in pts:
+                    print(f"    period to {r['end']}  known from {r['avail']}  {int(r['value']):>20,}  {r['concept']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
@@ -67,6 +105,10 @@ def _main(argv: list[str] | None = None) -> int:
     qm = sub.add_parser("compare-quotemedia", help="compare the build with your QuoteMedia files where both have "
                         "data: month-to-month adjusted returns, and tickers missing here (reads the file once, a few minutes)")
     qm.add_argument("prices", type=Path, help="QUOTEMEDIA_PRICES.csv")
+    fu = sub.add_parser("fundamentals", help="a company's SEC fundamentals as the build uses them (to check "
+                        "against its filings): each value, the period it covers and the day it became known")
+    fu.add_argument("ticker")
+    fu.add_argument("--last", type=int, default=8, help="the latest N values of each field (default 8)")
     li = sub.add_parser("lean-install", help="copy lean/equity/usa into a LEAN Data folder (a klean workspace's data/)")
     li.add_argument("--lean-data", type=Path, required=True, help="the LEAN Data folder")
     args = p.parse_args(argv)
@@ -102,6 +144,8 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "compare-quotemedia":
         quotemedia.print_summary(quotemedia.compare(root, args.prices.expanduser()))
         return 0
+    if args.cmd == "fundamentals":
+        return print_fundamentals(root, args.ticker, args.last)
     if args.cmd == "lean-install":
         install.install(root, args.lean_data.expanduser())
         return 0

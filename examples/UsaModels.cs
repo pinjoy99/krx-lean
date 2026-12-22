@@ -8,6 +8,10 @@
  *   UsaModels.MarketCaps(day)     {security id: (market cap, shares, cik)} of
  *                                 data/equity/usa/universe/yyyyMMdd.zip (close x SEC shares
  *                                 outstanding; 0 when none is known: ETFs, funds, before `usa-lean sec`)
+ *   UsaModels.Fundamentals(day)   {security id: UsaFundamentals} of the same file: market cap,
+ *                                 and from SEC filings as known that day (US dollars, null when
+ *                                 not known): revenue, net income, operating cash flow (last
+ *                                 twelve months), equity (book value), total assets
  *   UsaModels.SetPeriod(...)      the backtest period, unless the run passes start_date / end_date
  */
 
@@ -16,11 +20,16 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 
 namespace QuantConnect.Algorithm.CSharp
 {
     /// <summary>One security's row of a US universe file.</summary>
     public record UsaMarketCap(decimal MarketCap, decimal Shares, string Cik);
+
+    /// <summary>One security's fundamentals in a US universe file (null: not known).</summary>
+    public record UsaFundamentals(decimal MarketCap, decimal Shares, string Cik, decimal? Revenue, decimal? NetIncome,
+                                  decimal? OperatingCashFlow, decimal? Equity, decimal? Assets);
 
     public static class UsaModels
     {
@@ -47,6 +56,30 @@ namespace QuantConnect.Algorithm.CSharp
                 var c = line.Split(',');
                 if (c.Length < 7 || c[0] == "sid") continue;
                 result[c[0]] = new UsaMarketCap(Parse(c[5]), Parse(c[6]), c.Length > 7 ? c[7] : "");
+            }
+            return result;
+        }
+
+        public static Dictionary<string, UsaFundamentals> Fundamentals(DateTime day, string dataFolder = null)
+        {
+            var path = Path.Combine(dataFolder ?? Globals.DataFolder, "equity", "usa", "universe", $"{day:yyyyMMdd}.zip");
+            var result = new Dictionary<string, UsaFundamentals>();
+            if (!File.Exists(path)) return result;
+            int[] at = null;
+            foreach (var line in ReadZip(path))
+            {
+                var c = line.Split(',');
+                if (c[0] == "sid")
+                {
+                    var header = new List<string>(c);
+                    at = new[] { "revenue", "net_income", "operating_cash_flow", "equity", "assets" }
+                        .Select(k => header.IndexOf(k)).ToArray();
+                    continue;
+                }
+                if (c.Length < 7 || at == null) continue;
+                decimal? Get(int k) => at[k] >= 0 && at[k] < c.Length && c[at[k]] != "" ? Parse(c[at[k]]) : null;
+                result[c[0]] = new UsaFundamentals(Parse(c[5]), Parse(c[6]), c.Length > 7 ? c[7] : "",
+                                                   Get(0), Get(1), Get(2), Get(3), Get(4));
             }
             return result;
         }

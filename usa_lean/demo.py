@@ -144,6 +144,25 @@ def write_sec(root: Path, days: list[str]) -> None:
                     val = [v for since, v in counts if since <= asof.strftime("%Y%m%d")][-1]
                     w.writerow([cik, concept, f"demo-{cik}-{y}{m:02d}", asof.isoformat(), filed.isoformat(),
                                 "10-Q", val])
+    # fundamentals.csv.gz: made-up values with each filing, per share: revenue 20, net income 2
+    # (DEMO2: -1, a loss), operating cash flow 3, equity 15, assets 40
+    per_share = {"revenue": 20, "net_income": 2, "operating_cash_flow": 3, "equity": 15, "assets": 40}
+    with gzip.open(d / "fundamentals.csv.gz", "wt", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["cik", "field", "avail", "end", "value", "concept"])
+        for cik, _, _, _, counts, _ in SEC_COMPANIES:
+            first, last = spans[cik]
+            for y in range(int(days[0][:4]), int(days[-1][:4]) + 1):
+                for m in (2, 5, 8, 11):
+                    filed = dt.date(y, m, 10)
+                    end = filed - dt.timedelta(days=40)
+                    if not first <= filed.strftime("%Y%m%d") <= last:
+                        continue
+                    val = [v for since, v in counts if since <= end.strftime("%Y%m%d")][-1]
+                    for field, x in per_share.items():
+                        x = -1 if field == "net_income" and cik == "9000002" else x
+                        w.writerow([cik, field, (filed + dt.timedelta(days=1)).strftime("%Y%m%d"),
+                                    end.strftime("%Y%m%d"), val * x, "demo"])
     with gzip.open(d / "companies.csv.gz", "wt", encoding="utf-8", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(["cik", "name", "former_names", "tickers", "exchanges"])

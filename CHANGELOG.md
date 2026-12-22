@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.61 — 2026-12-22
+
+- US fundamentals from SEC filings, point in time: revenue, net income and operating cash flow
+  (last twelve months), equity (book value) and total assets (latest balance sheet). Values as
+  first reported, known from the day after the filing, for at most 400 days.
+  - `usa-lean sec` keeps them in `raw/sec/fundamentals.csv.gz` (the same download as the share
+    counts; the next `usa-lean all` downloads SEC again to make it).
+  - The universe files get five more columns; `usa_fundamentals(day)` in `usa_models.py` and
+    `UsaModels.Fundamentals(day)` in C# read them (the existing readers are unchanged).
+  - `usa-lean fundamentals TICKER`: a company's values with their periods and dates, to check
+    against its filings.
+  - The demo data has made-up fundamentals.
+
 ## 0.0.60 — 2026-12-22
 
 - Faster US daily update (`klean update data` / `usa-lean all`), with the same output byte for byte:
