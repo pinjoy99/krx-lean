@@ -374,6 +374,20 @@ def securities_from(segments: dict[str, list[Segment]], assets: dict | None, cal
     return sorted(chains, key=lambda s: s.permtick)
 
 
+def event_windows(sec: Security) -> list[tuple[str, str, str]]:
+    """[(ticker, after, until)]: the ex dates whose corporate actions under ``ticker`` belong to
+    the security. Around a rename both tickers' windows reach from the old ticker's last day to
+    the new one's first: Alpaca files a split made with a rename (KTRA -> HURA, 1-for-35) under
+    either ticker, dated on the new ticker's first day."""
+    out = []
+    segs = sec.segments
+    for k, seg in enumerate(segs):
+        lo = segs[k - 1].last if k else seg.first
+        hi = segs[k + 1].first if k + 1 < len(segs) else seg.last
+        out.append((seg.ticker, lo, hi))
+    return out
+
+
 def map_rows(sec: Security) -> list[list[str]]:
     exchange = alpaca.EXCHANGES.get(sec.asset.get("exchange", ""), "")
     rows = [[sec.first, sec.segments[0].ticker.lower()]]
@@ -559,13 +573,15 @@ def build(root: Path) -> dict:
             for d, _, _, _, c, v in cache[seg.ticker]:
                 if seg.first <= d <= seg.last:
                     life.append((d, seg.ticker, c, v))
-            sp += [(ex, r) for ex, r in splits.get(seg.ticker, []) if seg.first < ex <= seg.last]
-            dv += [(ex, r) for ex, r in dividends.get(seg.ticker, []) if seg.first < ex <= seg.last]
-            so += [(ex, v) for ex, v in spin_offs.get(seg.ticker, []) if seg.first < ex <= seg.last]
+        for ticker, lo, hi in event_windows(sec):
+            sp += [(ex, r) for ex, r in splits.get(ticker, []) if lo < ex <= hi]
+            dv += [(ex, r) for ex, r in dividends.get(ticker, []) if lo < ex <= hi]
+            so += [(ex, v) for ex, v in spin_offs.get(ticker, []) if lo < ex <= hi]
+        sp, dv, so = sorted(set(sp)), sorted(set(dv)), sorted(set(so))
         name = file_name(sec.permtick)
         write_rows(lean / "map_files" / f"{name}.csv", map_rows(sec))
         keep_map.add(f"{name}.csv")
-        rows, used = factor_rows([(d, c) for d, _, c, _ in life], sorted(sp), sorted(dv), sorted(so))
+        rows, used = factor_rows([(d, c) for d, _, c, _ in life], sp, dv, so)
         if rows:
             write_rows(lean / "factor_files" / f"{name}.csv", rows)
             keep_factor.add(f"{name}.csv")

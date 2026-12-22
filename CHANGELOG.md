@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.51 — 2026-12-22
+
+- A split made together with a rename (KTRA → HURA 1-for-35, FIXX → QTTB, INPX → XTIA) was
+  dropped: Alpaca files it under either ticker, dated on the new ticker's first day, which fell
+  outside both tickers' date ranges. Found by `compare-quotemedia`.
+
 ## 0.0.50 — 2026-12-22
 
 - `usa-lean compare-quotemedia QUOTEMEDIA_PRICES.csv`: checks the US build against your own

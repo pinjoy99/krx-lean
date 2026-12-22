@@ -104,6 +104,13 @@ class UnitsTest(unittest.TestCase):
         self.assertEqual(list(values), ["FNF"])
         self.assertAlmostEqual(values["FNF"][0][1], 0.068 * 30.5)
 
+    def test_event_windows(self):
+        old = build.Segment("KTRA", "20160104", "20241017", 10)
+        new = build.Segment("HURA", "20241018", "20250401", 10)
+        sec = build.Security([old, new])
+        self.assertEqual(build.event_windows(sec), [("KTRA", "20160104", "20241018"), ("HURA", "20241017", "20250401")])
+        self.assertEqual(build.event_windows(build.Security([old])), [("KTRA", "20160104", "20241017")])
+
     def test_rename_switches(self):
         from array import array
         r = lambda a, b: array("H", range(a, b))     # trading days a..b-1 as calendar positions
