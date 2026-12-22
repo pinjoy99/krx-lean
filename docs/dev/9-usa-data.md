@@ -43,10 +43,15 @@ QuoteMedia files for history before 2016, a market setting in klean, and Alpaca 
    one month at a time: roughly 60 requests a month of history at about 170 requests a minute,
    so **about an hour** (an estimate; the first real run will tell). A stopped run resumes at
    the first month not on disk.
-5. Copy the result into the LEAN data folder, e.g. a klean workspace's:
+5. Copy the result into a **US workspace of its own**, separate from the KRX one. It shares the
+   LEAN build and the Python environment (paths from your KRX workspace's `klean.json`), so it
+   costs only the data:
    ```bash
-   usa-lean --root ~/usa-data lean-install --lean-data ~/krx-workspace/data
+   klean init ~/usa-workspace --lean ~/Lean --python-venv ~/.klean/py311
+   usa-lean --root ~/usa-data lean-install --lean-data ~/usa-workspace/data
    ```
+   Until klean knows markets, don't run `klean install data` or `klean update data` there: they
+   are for KRX data. `klean doctor` and `klean status data` there also look for KRX data.
 6. **Daily update**: the same two commands. `all` fetches the asset list, the current month
    (and the previous one in its first days) again, then rebuilds; about 2 minutes. Run it after
    20:00 New York time (10:00 KST the next morning): before that, today's bar isn't final and is
@@ -58,6 +63,7 @@ Try it without an account: `usa-lean --root ~/usa-demo demo` writes **synthetic*
 ### A first US backtest with klean
 
 ```bash
+cd ~/usa-workspace
 klean create-project UsFirst --template empty
 ```
 
