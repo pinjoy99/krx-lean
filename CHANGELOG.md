@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.48 — 2026-12-22
+
+- A split of 5x or more is looked for up to 10 trading days after Alpaca's ex date (5 before):
+  BURU's 1-for-40 in 2026 showed 7 days late, after a stale price, and was skipped.
+- Of the other splits the first real build skipped, most should stay skipped: prices that never
+  moved (stale bars, or history Alpaca already adjusted), units of SPACs that stopped trading, and
+  **spin-offs Alpaca lists as splits** (DuPont/Corteva, Delphi/Aptiv, EQT/Equitrans, ...). Those
+  spin-offs still need a price adjustment: next, from Alpaca's `spin_offs` records.
+
 ## 0.0.47 — 2026-12-22
 
 From the first real US download (3,561 renames, 110 splits that didn't match the prices):

@@ -71,6 +71,8 @@ class UnitsTest(unittest.TestCase):
         self.assertEqual(build.split_day(bars, 3, 0.25), 4)       # Alpaca's date a day early
         flat = [(f"d{i:02d}", 0.06) for i in range(10)]
         self.assertIsNone(build.split_day(flat, 5, 5000))         # ASTI: the price never moved
+        buru = [(f"d{i:02d}", 0.0727) for i in range(15)] + [(f"d{i:02d}", 1.35) for i in range(15, 20)]
+        self.assertEqual(build.split_day(buru, 8, 40), 15)       # a 1-for-40 showing 7 days late
         rows, used = build.factor_rows(flat, [("d05", 5000.0)], [])
         self.assertEqual((rows, used[0]["applied"]), ([], "skipped"))
         moved = build.factor_rows(bars, [("d03", 0.25)], [])

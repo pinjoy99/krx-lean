@@ -55,8 +55,11 @@ RENAME_WINDOW = 10
 # days): the new ticker's first bar is looked for this many trading days before the rename date.
 RENAME_LAG = 60
 # A split is applied on the day the price moves by about its ratio, looked for this many trading
-# days before and after Alpaca's ex date; a split with no such move is skipped.
+# days before and after Alpaca's ex date (after: further for a split of 5x or more, which can't be
+# mistaken for a normal day; BURU's 1-for-40 showed 7 days late after a stale price); a split with
+# no such move is skipped.
 SPLIT_SEARCH = (3, 5)
+SPLIT_SEARCH_LARGE = 10
 # A security of fewer bars than this that isn't trading at the end of the data is left out (a stray
 # bar of an old ticker on the day of a handover).
 MIN_BARS = 3
@@ -407,6 +410,8 @@ def split_day(bars: list[tuple[str, float]], i: int, ratio: float) -> int | None
     want = math.log(ratio)
     tolerance = max(abs(want) / 2, 0.1)
     before, after = SPLIT_SEARCH
+    if abs(want) >= math.log(5):
+        after = SPLIT_SEARCH_LARGE
     for j in sorted(range(max(1, i - before), min(len(bars), i + after + 1)), key=lambda j: (abs(j - i), j)):
         prev, cur = bars[j - 1][1], bars[j][1]
         if prev > 0 and cur > 0 and abs(math.log(cur / prev) - want) <= tolerance:
