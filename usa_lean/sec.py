@@ -1,0 +1,275 @@
+"""Shares outstanding from SEC EDGAR, for US market caps (phase 2 of docs/dev/8-roadmap.md).
+
+Download (``usa-lean sec``): SEC's two nightly bulk files, then a compact extract of them.
+
+* ``companyfacts.zip``: every XBRL fact each company filed. Kept: the shares outstanding,
+  ``dei:EntityCommonStockSharesOutstanding`` (the cover page's count, as of a date close to the
+  filing), else ``us-gaap:CommonStockSharesOutstanding`` (the balance sheet's), else
+  ``us-gaap:WeightedAverageNumberOfSharesOutstandingBasic``.
+* ``submissions.zip``: each company's name, former names and current tickers.
+
+Raw files under ``<root>/raw/sec/``: ``shares.csv.gz`` (``cik,concept,accn,end,filed,form,val``)
+and ``companies.csv.gz`` (``cik,name,former_names,tickers,exchanges``). The two zips (about
+3 GB) are deleted after the extract unless ``--keep``.
+
+SEC asks automated clients to identify themselves: ``SEC_USER_AGENT`` (``"Your Name
+you@example.com"``) must be set; nothing else about you is sent. SEC's terms:
+https://www.sec.gov/os/accessing-edgar-data (at most 10 requests a second; this makes 2).
+
+Build (``usa_lean.build`` calls ``match`` and ``SharesSeries``):
+
+* **Matching** a security to a company (CIK): candidates are the companies whose current SEC
+  tickers include one of the security's tickers, and those whose name (or a former name)
+  matches the security's Alpaca name once both are normalized. A candidate must have a shares
+  count published during the security's life (a reused ticker's company today has none in an
+  older security's years). The best: ticker and name, then ticker, then name; then most counts.
+* **Shares on a day**: the latest count published (filed) before that day, at most 450 days old,
+  adjusted by the security's split factors from the count's as-of date to the day, so a split
+  after a filing doesn't change the market cap. Counts are known only from the day after the
+  filing: no look-ahead.
+"""
+
+from __future__ import annotations
+
+import bisect
+import csv
+import datetime as dt
+import gzip
+import io
+import json
+import logging
+import os
+import re
+import zipfile
+from pathlib import Path
+
+import requests
+
+log = logging.getLogger(__name__)
+
+FACTS_URL = "https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip"
+SUBMISSIONS_URL = "https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip"
+CONCEPTS = (("dei", "EntityCommonStockSharesOutstanding"), ("us-gaap", "CommonStockSharesOutstanding"),
+            ("us-gaap", "WeightedAverageNumberOfSharesOutstandingBasic"))
+MAX_AGE_DAYS = 450          # a count older than this (as of its date) isn't used
+MIN_SHARES = 1000           # smaller counts are tagging errors (thousands, or one share class's par)
+
+
+class SecError(Exception):
+    pass
+
+
+def sec_dir(root: Path) -> Path:
+    return root / "raw" / "sec"
+
+
+def user_agent() -> str:
+    ua = os.environ.get("SEC_USER_AGENT", "").strip()
+    if not re.search(r"\S+@\S+\.\S+", ua):
+        raise SecError('SEC_USER_AGENT is not set: SEC asks for a name and an e-mail address, e.g. '
+                       'SEC_USER_AGENT="Jane Doe jane@example.com" in ~/.config/krx-lean.env (sent only to sec.gov)')
+    return ua
+
+
+# ---- download and extract
+
+def download(url: str, path: Path, ua: str, session: requests.Session | None = None) -> None:
+    session = session or requests.Session()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".part")
+    with session.get(url, headers={"User-Agent": ua, "Accept-Encoding": "gzip, deflate"}, stream=True, timeout=120) as r:
+        if r.status_code == 403:
+            raise SecError(f"sec.gov refused the download (403): check SEC_USER_AGENT; {r.text[:200]}")
+        r.raise_for_status()
+        size = int(r.headers.get("Content-Length") or 0)
+        got, step = 0, 200 << 20
+        with open(part, "wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
+                got += len(chunk)
+                if got // step != (got - len(chunk)) // step:
+                    log.info("sec: %s: %d of %d MB", path.name, got >> 20, size >> 20)
+    os.replace(part, path)
+
+
+def shares_rows(facts: dict) -> list[tuple]:
+    """(concept, accn, end, filed, form, val) of the shares concepts in one companyfacts JSON."""
+    out = []
+    for taxonomy, name in CONCEPTS:
+        units = facts.get("facts", {}).get(taxonomy, {}).get(name, {}).get("units", {})
+        for f in units.get("shares", []):
+            try:
+                val = int(float(f["val"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if val >= MIN_SHARES and f.get("end") and f.get("filed") and f.get("accn"):
+                out.append((name, f["accn"], f["end"], f["filed"], f.get("form", ""), val))
+    return out
+
+
+def company_row(sub: dict) -> list[str]:
+    former = "|".join(x.get("name", "") for x in sub.get("formerNames") or [] if x.get("name"))
+    return [sub.get("name", ""), former, ";".join(t for t in sub.get("tickers") or [] if t),
+            ";".join(e for e in sub.get("exchanges") or [] if e)]
+
+
+def extract(root: Path) -> dict:
+    """companyfacts.zip and submissions.zip -> shares.csv.gz and companies.csv.gz."""
+    d = sec_dir(root)
+    ciks: set[str] = set()
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(["cik", "concept", "accn", "end", "filed", "form", "val"])
+    with zipfile.ZipFile(d / "companyfacts.zip") as z:
+        names = [n for n in z.namelist() if n.startswith("CIK") and n.endswith(".json")]
+        for i, n in enumerate(names, 1):
+            rows = shares_rows(json.loads(z.read(n)))
+            if rows:
+                cik = str(int(n[3:13]))
+                ciks.add(cik)
+                w.writerows([cik, *r] for r in rows)
+            if i % 2000 == 0:
+                log.info("sec: company facts %d of %d", i, len(names))
+    _write_gz(d / "shares.csv.gz", buf.getvalue())
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(["cik", "name", "former_names", "tickers", "exchanges"])
+    with zipfile.ZipFile(d / "submissions.zip") as z:
+        have = set(z.namelist())
+        for cik in sorted(ciks, key=int):
+            n = f"CIK{int(cik):010d}.json"
+            if n in have:
+                w.writerow([cik, *company_row(json.loads(z.read(n)))])
+    _write_gz(d / "companies.csv.gz", buf.getvalue())
+    return {"companies_with_shares": len(ciks)}
+
+
+def _write_gz(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    with gzip.open(tmp, "wt", encoding="utf-8", newline="") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def scrape(root: Path, keep: bool = False, max_age_days: int = 7) -> dict:
+    """Download the bulk files (when the extract is older than ``max_age_days``) and extract."""
+    d = sec_dir(root)
+    out = d / "shares.csv.gz"
+    if out.exists() and (dt.datetime.now().timestamp() - out.stat().st_mtime) < max_age_days * 86400:
+        log.info("sec: the extract is less than %d days old, kept (--force to download again)", max_age_days)
+        return {"downloaded": False}
+    ua = user_agent()
+    session = requests.Session()
+    for url in (FACTS_URL, SUBMISSIONS_URL):
+        path = d / url.rsplit("/", 1)[1]
+        log.info("sec: downloading %s", url)
+        download(url, path, ua, session)
+    stats = extract(root)
+    if not keep:
+        for name in ("companyfacts.zip", "submissions.zip"):
+            (d / name).unlink(missing_ok=True)
+    stats["downloaded"] = True
+    log.info("sec: %s", stats)
+    return stats
+
+
+# ---- loading and matching
+
+def _read_gz(path: Path) -> list[dict]:
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+STOP = {"inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc", "llc", "lp",
+        "the", "sa", "nv", "ag", "se", "holdings", "holding", "group", "trust", "new", "de", "com"}
+CUT = re.compile(r"\b(common stock|common shares|ordinary shares|class [a-z]\b|american depositary|depositary"
+                 r"|sponsored adr|\badr\b|\bads\b|units?\b|warrants?\b|rights?\b|shares of beneficial|series [a-z0-9]+\b"
+                 r"|\$|par value).*$")
+
+
+def norm_name(name: str) -> str:
+    """'The AES Corporation Common Stock' and 'AES CORP' -> 'aes'; 'APPLE INC /CA/' -> 'apple'."""
+    s = re.sub(r"\([^)]*\)", " ", re.sub(r"/[a-z]{2,3}/?", " ", name.lower()))
+    s = CUT.sub("", s.replace("&", " and "))
+    words = [w for w in re.sub(r"[^a-z0-9]+", " ", s).split() if w not in STOP]
+    return " ".join(words)
+
+
+def norm_ticker(t: str) -> str:
+    return t.strip().upper().replace("-", ".")
+
+
+class Companies:
+    def __init__(self, root: Path):
+        d = sec_dir(root)
+        self.ok = (d / "shares.csv.gz").exists() and (d / "companies.csv.gz").exists()
+        self.by_ticker: dict[str, set[str]] = {}
+        self.by_name: dict[str, set[str]] = {}
+        self.names: dict[str, str] = {}
+        self.series: dict[str, SharesSeries] = {}
+        if not self.ok:
+            return
+        facts: dict[str, list[tuple]] = {}
+        for r in _read_gz(d / "shares.csv.gz"):
+            facts.setdefault(r["cik"], []).append((r["concept"], r["accn"], r["end"], r["filed"], int(r["val"])))
+        self.series = {cik: SharesSeries(rows) for cik, rows in facts.items()}
+        for r in _read_gz(d / "companies.csv.gz"):
+            cik = r["cik"]
+            self.names[cik] = r["name"]
+            for t in filter(None, r["tickers"].split(";")):
+                self.by_ticker.setdefault(norm_ticker(t), set()).add(cik)
+            for n in [r["name"], *filter(None, r["former_names"].split("|"))]:
+                if norm_name(n):
+                    self.by_name.setdefault(norm_name(n), set()).add(cik)
+
+    def match(self, tickers: list[str], name: str, first: str, last: str) -> str | None:
+        """The CIK of a security with these tickers, Alpaca name and life (YYYYMMDD), or None."""
+        by_t = set().union(*(self.by_ticker.get(norm_ticker(t), set()) for t in tickers)) if tickers else set()
+        by_n = self.by_name.get(norm_name(name), set()) if name and norm_name(name) else set()
+        best, key = None, None
+        for cik in by_t | by_n:
+            s = self.series.get(cik)
+            n = s.published_between(first, last) if s else 0
+            if not n:
+                continue
+            k = (cik in by_t and cik in by_n, cik in by_t, cik in by_n, n)
+            if key is None or k > key:
+                best, key = cik, k
+        return best
+
+
+class SharesSeries:
+    """One company's shares counts: per filing the cover page's count (summed over share
+    classes), else the balance sheet's, else the weighted average."""
+
+    def __init__(self, facts: list[tuple]):
+        by_accn: dict[str, dict] = {}
+        rank = {name: i for i, (_, name) in enumerate(CONCEPTS)}
+        for concept, accn, end, filed, val in facts:
+            a = by_accn.setdefault(accn, {"filed": filed, "by": {}})
+            a["filed"] = min(a["filed"], filed)
+            a["by"].setdefault((rank.get(concept, 9), end), []).append(val)
+        points = []
+        for a in by_accn.values():
+            r = min(k[0] for k in a["by"])
+            end = max(e for k, e in a["by"] if k == r)
+            vals = a["by"][(r, end)]
+            shares = vals[0] if len(set(vals)) == 1 else sum(set(vals))
+            avail = (dt.date.fromisoformat(a["filed"]) + dt.timedelta(days=1)).strftime("%Y%m%d")
+            points.append((avail, end.replace("-", ""), shares))
+        points.sort()
+        self.points = points
+        self.avail = [p[0] for p in points]
+
+    def published_between(self, first: str, last: str) -> int:
+        return bisect.bisect_right(self.avail, last) - bisect.bisect_left(self.avail, first)
+
+    def on(self, day: str) -> tuple[str, int] | None:
+        """(as-of date, shares) of the latest count known on ``day``, or None."""
+        i = bisect.bisect_right(self.avail, day) - 1
+        if i < 0:
+            return None
+        _, asof, shares = self.points[i]
+        age = (dt.date(int(day[:4]), int(day[4:6]), int(day[6:])) - dt.date(int(asof[:4]), int(asof[4:6]), int(asof[6:]))).days
+        return (asof, shares) if age <= MAX_AGE_DAYS else None

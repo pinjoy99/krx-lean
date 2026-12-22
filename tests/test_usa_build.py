@@ -176,6 +176,27 @@ class DemoBuildTest(unittest.TestCase):
         self.assertEqual(rows["DEMOW"][7], "warrant")
         self.assertTrue(self.lean(demo.MARKER).exists())
 
+    def test_universe_market_caps(self):
+        def day(d):
+            with zipfile.ZipFile(self.lean("universe", f"{d}.zip")) as z:
+                rows = z.read(f"{d}.csv").decode().splitlines()
+            self.assertEqual(rows[0], build.UNIVERSE_HEADER.strip())
+            return {r.split(",")[1]: r.split(",") for r in rows[1:]}
+        before, after = day("20200828"), day("20200901")
+        # DEMO2's 4-for-1 split: the count filed before it is adjusted, the market cap doesn't jump
+        self.assertEqual((before["DEMO2"][6], after["DEMO2"][6]), ("50000000", "200000000"))
+        self.assertLess(abs(int(after["DEMO2"][5]) / int(before["DEMO2"][5]) - 1), 0.2)
+        self.assertEqual(int(before["DEMO1"][5]), round(float(before["DEMO1"][2]) * 100_000_000))
+        self.assertEqual(before["DEMOE"][5:], ["0", "0", ""])            # an ETF: no SEC company
+        self.assertNotIn("DEMOW", before)                                # no warrants, as in coarse
+        rows = {l.split(",")[0]: l.split(",") for l in lines(ROOT / "securities.csv")[1:]}
+        # the old DEMO5 by name (SEC has no ticker for it), the new one by ticker
+        self.assertEqual((rows["DEMO5.1"][9], rows["DEMO5"][9], rows["DEMO4"][9]), ("9000005", "9000006", "9000003"))
+        self.assertEqual(day("20190627")["DEMO5"][7], "9000005")
+        # the first quarter: no count published yet (DEMO1's first filing is on 2016-02-10)
+        self.assertEqual(day("20160104")["DEMO1"][5], "0")
+        self.assertNotEqual(day("20160211")["DEMO1"][5], "0")
+
     def test_rebuild_keeps_unchanged_files(self):
         coarse = self.lean("fundamental", "coarse", "20200102.csv")
         daily = self.lean("daily", "demo1.zip")
@@ -204,6 +225,7 @@ class InstallTest(unittest.TestCase):
             self.assertTrue(minute.exists())        # other resolutions are left alone
             self.assertEqual(stats["securities"], 8)
             self.assertTrue((data / "equity" / "usa" / "fundamental" / "coarse" / "20210601.csv").exists())
+            self.assertTrue((data / "equity" / "usa" / "universe" / "20210601.zip").exists())
             self.assertEqual(install.install(ROOT, data)["copied"], 0)
 
 

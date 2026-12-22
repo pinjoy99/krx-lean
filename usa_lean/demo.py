@@ -100,6 +100,57 @@ def trading_days(start: str, end: str) -> list[str]:
     return out
 
 
+# Synthetic SEC companies: (cik, name, former names, tickers, [(from, shares)], concept). DEMO2's
+# count quadruples and DEMO6's falls tenfold at their splits; the old DEMO5 has no ticker at SEC
+# any more (found by name); DEMOE, an ETF, files nothing.
+SEC_COMPANIES = [
+    ("9000001", "SYNTHETIC DEMO 1 INC", "", "DEMO1", [("20160101", 100_000_000), ("20220101", 95_000_000)],
+     "CommonStockSharesOutstanding"),
+    ("9000002", "SYNTHETIC DEMO 2 CORP", "", "DEMO2", [("20160101", 50_000_000), ("20200831", 200_000_000)],
+     "EntityCommonStockSharesOutstanding"),
+    ("9000003", "SYNTHETIC DEMO 4 INC", "SYNTHETIC DEMO 3 INC", "DEMO4", [("20160101", 30_000_000)],
+     "EntityCommonStockSharesOutstanding"),
+    ("9000005", "SYNTHETIC DEMO 5 OLD CO", "", "", [("20160101", 20_000_000)], "EntityCommonStockSharesOutstanding"),
+    ("9000006", "SYNTHETIC DEMO 5 NEW CO", "", "DEMO5", [("20220101", 60_000_000)], "EntityCommonStockSharesOutstanding"),
+    ("9000007", "SYNTHETIC DEMO 6 HOLDINGS", "", "DEMO6", [("20160101", 400_000_000), ("20230201", 40_000_000)],
+     "EntityCommonStockSharesOutstanding"),
+]
+
+
+def write_sec(root: Path, days: list[str]) -> None:
+    """raw/sec/shares.csv.gz and companies.csv.gz as `usa-lean sec` extracts them: a filing each
+    quarter (filed on the 10th of Feb, May, Aug, Nov; the count as of 10 days before) while the
+    company's stock trades."""
+    import csv
+    import gzip
+    life = {}
+    for ticker, _, _, first, last, *_ in SECURITIES:
+        life.setdefault(ticker, []).append((first or days[0], last or days[-1]))
+    spans = {"9000001": life["DEMO1"][0], "9000002": life["DEMO2"][0], "9000003": (days[0], days[-1]),
+             "9000005": life["DEMO5"][0], "9000006": life["DEMO5"][1], "9000007": life["DEMO6"][0]}
+    d = root / "raw" / "sec"
+    d.mkdir(parents=True, exist_ok=True)
+    with gzip.open(d / "shares.csv.gz", "wt", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["cik", "concept", "accn", "end", "filed", "form", "val"])
+        for cik, _, _, _, counts, concept in SEC_COMPANIES:
+            first, last = spans[cik]
+            for y in range(int(days[0][:4]), int(days[-1][:4]) + 1):
+                for m in (2, 5, 8, 11):
+                    filed = dt.date(y, m, 10)
+                    asof = filed - dt.timedelta(days=10)
+                    if not first <= filed.strftime("%Y%m%d") <= last:
+                        continue
+                    val = [v for since, v in counts if since <= asof.strftime("%Y%m%d")][-1]
+                    w.writerow([cik, concept, f"demo-{cik}-{y}{m:02d}", asof.isoformat(), filed.isoformat(),
+                                "10-Q", val])
+    with gzip.open(d / "companies.csv.gz", "wt", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["cik", "name", "former_names", "tickers", "exchanges"])
+        for cik, name, former, tickers, _, _ in SEC_COMPANIES:
+            w.writerow([cik, name, former, tickers, ""])
+
+
 def generate(root: Path) -> dict:
     rng = random.Random(SEED)
     days = trading_days(START, END)
@@ -162,5 +213,6 @@ def generate(root: Path) -> dict:
         if not renamed:     # Alpaca keeps a renamed asset under its new ticker only
             (inactive if last else active).append(record)
     alpaca.write_json(alpaca.assets_path(root, END[:6]), {"active": active, "inactive": inactive})
+    write_sec(root, days)
     (root / MARKER).write_text(MARKER_TEXT, encoding="utf-8")
     return {"days": len(days), "bars": sum(len(r) for r in rows.values())}

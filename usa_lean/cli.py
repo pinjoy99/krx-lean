@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import logging
 from pathlib import Path
 
@@ -10,12 +11,15 @@ import requests
 import urllib3
 
 from krx_lean.client import redact
-from usa_lean import alpaca, build, demo, install, quotemedia
+from usa_lean import alpaca, build, demo, install, quotemedia, sec
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
+    except sec.SecError as e:
+        logging.error("%s", e)
+        return 1
     except alpaca.AlpacaError as e:
         logging.error("%s", redact(e, *alpaca.keys_from_env()))
         return 1
@@ -46,9 +50,14 @@ def _main(argv: list[str] | None = None) -> int:
         c.add_argument("--force", action="store_true", help="download months already on disk again")
         if name == "bars":
             c.add_argument("--symbols", help="comma-separated tickers (default: every asset and renamed ticker)")
-    sub.add_parser("all", help="assets, actions, bars (new months only) and build: the daily update")
+    sub.add_parser("all", help="assets, actions, bars (new months only), SEC shares (every two weeks, when "
+                   "SEC_USER_AGENT is set) and build: the daily update")
     sub.add_parser("build", help="turn the raw files into LEAN data under <root>/lean/equity/usa")
     sub.add_parser("demo", help="SYNTHETIC demo data (made-up prices, no account) + build: for trying usa-lean and for tests")
+    sc = sub.add_parser("sec", help="shares outstanding from SEC EDGAR, for market caps: downloads SEC's bulk "
+                        "company facts and submissions (about 3 GB, kept only as a small extract); needs SEC_USER_AGENT")
+    sc.add_argument("--force", action="store_true", help="download again even if the extract is less than 7 days old")
+    sc.add_argument("--keep", action="store_true", help="keep the downloaded zips in raw/sec")
     ad = sub.add_parser("add-symbols", help="add tickers Alpaca's asset list lacks (delisted ones) to the download "
                         "list, from a file: one per line, or a CSV with a ticker column; then run `usa-lean bars`")
     ad.add_argument("file", type=Path)
@@ -75,6 +84,9 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "build":
         build.build(root)
         return 0
+    if args.cmd == "sec":
+        sec.scrape(root, keep=args.keep, max_age_days=0 if args.force else 7)
+        return 0
     if args.cmd == "add-symbols":
         n = alpaca.add_symbols(root, args.file.expanduser())
         logging.info("add-symbols: %d new tickers in %s; `usa-lean bars` fetches them for every month",
@@ -98,5 +110,7 @@ def _main(argv: list[str] | None = None) -> int:
         alpaca.scrape_bars(client, root, symbols, getattr(args, "start", None), getattr(args, "end", None),
                            getattr(args, "force", False))
     if args.cmd == "all":
+        if os.environ.get("SEC_USER_AGENT"):      # market caps: refreshed every two weeks
+            sec.scrape(root, max_age_days=14)
         build.build(root)
     return 0

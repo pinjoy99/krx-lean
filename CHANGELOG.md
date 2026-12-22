@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.54 — 2026-12-22
+
+- **US market caps from SEC EDGAR** (phase 2). `usa-lean sec` downloads SEC's bulk company facts
+  and submissions (needs `SEC_USER_AGENT="Your Name you@example.com"`, as SEC asks) and keeps the
+  shares outstanding of every filing. The build matches securities to companies by ticker and name,
+  uses each count from the day after its filing (no look-ahead), adjusts it for later splits, and
+  writes `equity/usa/universe/yyyyMMdd.zip` with `market_cap` and `shares`.
+- `examples/python/usa_models.py` (`UsaUniverseData`) and `usa_top_market_cap/main.py`: the 20
+  largest US companies, monthly. The synthetic demo has SEC data too; the end-to-end test trades
+  on its market caps.
+- `all` refreshes the SEC data every two weeks when `SEC_USER_AGENT` is set.
+
 ## 0.0.53 — 2026-12-22
 
 - `usa-lean bars` after 20:00 New York time stopped with Alpaca's 403 "subscription does not

@@ -40,7 +40,7 @@ from pathlib import Path
 
 from krx_lean.factors import FAR_FUTURE, _fmt, write_rows
 from krx_lean.lean_extras import _zip_one
-from usa_lean import alpaca, demo
+from usa_lean import alpaca, demo, sec as edgar
 
 log = logging.getLogger(__name__)
 
@@ -496,6 +496,28 @@ def factors_on(rows: list[list[str]]):
 
 # ---- the build
 
+UNIVERSE_HEADER = "sid,ticker,close,volume,dollar_volume,market_cap,shares,cik\n"
+
+
+def shares_on(series: "edgar.SharesSeries", factor, day: str) -> int:
+    """Shares outstanding on ``day``: the latest SEC count known then, adjusted for the splits
+    between its as-of date and ``day`` with the security's split factors."""
+    known = series.on(day)
+    if not known:
+        return 0
+    asof, shares = known
+    then, now = float(factor(asof)[1]), float(factor(day)[1])
+    return round(shares * now / then) if then else 0
+
+
+def _cap_stats(cap: dict, have_sec: bool) -> dict | str:
+    if not have_sec:
+        return "no SEC data (usa-lean sec)"
+    return {"securities_matched": cap["securities_matched"], "active_matched": cap["active_matched"],
+            "rows_with_cap": f"{cap['rows_with_cap'] / max(cap['rows'], 1):.1%}",
+            "dollar_volume_with_cap": f"{cap['dollar_volume_with_cap'] / max(cap['dollar_volume'], 1):.1%}"}
+
+
 def prune(directory: Path, pattern: str, keep: set[str]) -> int:
     n = 0
     for path in directory.glob(pattern):
@@ -558,6 +580,12 @@ def build(root: Path) -> dict:
     audit.write("permtick,type,date,cum_date,ratio,amount,applied\n")
     keep_map, keep_factor = set(), set()
     sec_rows = []
+    companies = edgar.Companies(root)
+    universe_stage = stage.parent / "usa_universe"
+    universe_stage.mkdir(parents=True, exist_ok=True)
+    uhandles: dict[str, io.TextIOWrapper] = {}
+    cap = {"securities_matched": 0, "active_matched": 0, "rows": 0, "rows_with_cap": 0,
+           "dollar_volume": 0.0, "dollar_volume_with_cap": 0.0}
     split_use = {"yes": 0, "moved": 0, "as spin-off": 0, "skipped": 0}
     n_spin = 0
     cache: dict[str, list[Bar]] = {}
@@ -593,18 +621,32 @@ def build(root: Path) -> dict:
                         f"{e.get('amount', '')},{e.get('applied', '')}\n")
         the_sid = sid(sec.segments[0].ticker, sec.first)
         kind = kind_of(sec.ticker, sec.asset.get("name", ""))
+        cik = (companies.match([x.ticker for x in sec.segments], sec.asset.get("name", ""), sec.first, sec.last)
+               if companies.ok and kind not in NOT_IN_COARSE else None)
         sec_rows.append([sec.permtick, the_sid, ";".join(s.ticker for s in sec.segments), sec.first, sec.last,
-                         "yes" if sec.active else "no", sec.asset.get("exchange", ""), kind, sec.asset.get("name", "")])
+                         "yes" if sec.active else "no", sec.asset.get("exchange", ""), kind, sec.asset.get("name", ""),
+                         cik or ""])
         if kind in NOT_IN_COARSE:
             continue
+        cap["securities_matched"] += cik is not None
+        cap["active_matched"] += cik is not None and sec.active
+        series = companies.series.get(cik) if cik else None
         factor = factors_on(rows)
         for d, t, c, v in life:
             year = d[:4]
             if year not in handles:
                 handles[year] = open(coarse_stage / f"{year}.csv", "w", encoding="utf-8")
+                uhandles[year] = open(universe_stage / f"{year}.csv", "w", encoding="utf-8")
             pf, sf = factor(d)
             handles[year].write(f"{d},{the_sid},{t},{_fmt(c)},{v},{round(c * v)},False,{pf},{sf}\n")
-    for h in handles.values():
+            shares = shares_on(series, factor, d) if series else 0
+            uhandles[year].write(f"{d},{the_sid},{t},{_fmt(c)},{v},{round(c * v)},{round(c * shares)},{shares},{cik or ''}\n")
+            cap["rows"] += 1
+            cap["dollar_volume"] += c * v
+            if shares:
+                cap["rows_with_cap"] += 1
+                cap["dollar_volume_with_cap"] += c * v
+    for h in [*handles.values(), *uhandles.values()]:
         h.close()
 
     # 4. coarse universe files, a year at a time
@@ -621,11 +663,25 @@ def build(root: Path) -> dict:
             _write_text_if_changed(coarse_dir / f"{d}.csv", "".join(lines))
             keep_coarse.add(f"{d}.csv")
 
-    pruned = (prune(lean / "daily", "*.zip", daily_keep) + prune(lean / "map_files", "*.csv", keep_map)
+    # 5. universe files with market caps (usa_models.UsaUniverseData), a year at a time
+    universe_dir = lean / "universe"
+    keep_universe: set[str] = set()
+    for path in sorted(universe_stage.glob("*.csv")):
+        by_day = {}
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                d, rest = line.split(",", 1)
+                by_day.setdefault(d, []).append(rest)
+        for d, lines in by_day.items():
+            lines.sort()
+            _zip_one(universe_dir / f"{d}.zip", f"{d}.csv", UNIVERSE_HEADER + "".join(lines))
+            keep_universe.add(f"{d}.zip")
+
+    pruned = (prune(universe_dir, "*.zip", keep_universe) + prune(lean / "daily", "*.zip", daily_keep) + prune(lean / "map_files", "*.csv", keep_map)
               + prune(lean / "factor_files", "*.csv", keep_factor) + prune(coarse_dir, "*.csv", keep_coarse))
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    w.writerow(["permtick", "sid", "tickers", "first_date", "last_date", "active", "exchange", "kind", "name"])
+    w.writerow(["permtick", "sid", "tickers", "first_date", "last_date", "active", "exchange", "kind", "name", "cik"])
     w.writerows(sec_rows)
     (root / "securities.csv").write_text(buf.getvalue(), encoding="utf-8")
     (root / "factor_events.csv").write_text(audit.getvalue(), encoding="utf-8")
@@ -634,7 +690,7 @@ def build(root: Path) -> dict:
     shutil.rmtree(stage.parent, ignore_errors=True)
     stats = {"tickers": len(tickers), "securities": len(secs), "active": sum(s.active for s in secs),
              "renames_joined": n_joined, "renames_reported": len(renames), "factor_files": len(keep_factor),
-             "splits": split_use, "spin_offs": n_spin, "coarse_days": len(keep_coarse), "removed": pruned,
+             "splits": split_use, "spin_offs": n_spin, "market_caps": _cap_stats(cap, companies.ok), "coarse_days": len(keep_coarse), "removed": pruned,
              "first_date": calendar[0], "last_date": calendar[-1]}
     log.info("build: %s", stats)
     if split_use["skipped"]:

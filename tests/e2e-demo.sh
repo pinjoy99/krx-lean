@@ -306,4 +306,53 @@ grep -q "US OK" UsPy/backtests/*/log.txt || fail "the US demo backtest didn't re
 grep -q '\$' us.txt || fail "no US dollar amounts in the US backtest"
 echo "US demo: rename, split, dividends, delisting and coarse universe all seen by plain LEAN"
 
+step "US market caps (usa_models.UsaUniverseData): SEC shares x close, split-adjusted, the old DEMO5 by name"
+mkdir -p UsCap
+cp "$REPO/examples/python/usa_models.py" UsCap/
+cat > UsCap/main.py <<'PY'
+from AlgorithmImports import *
+from usa_models import UsaUniverseData
+
+
+class UsCap(QCAlgorithm):
+    def initialize(self):
+        self.set_start_date(2019, 6, 20)
+        self.set_end_date(2020, 9, 10)
+        self.set_cash(100_000)
+        self.universe_settings.resolution = Resolution.DAILY
+        self.seen = {}
+        self.picks = []
+        self.add_universe(UsaUniverseData, "us-cap", Resolution.DAILY, self.select)
+
+    def select(self, data):
+        rows = [d for d in data if d["market_cap"] > 0]
+        for d in rows:
+            self.seen.setdefault(d.symbol.value, []).append((self.time.date(), d["market_cap"], d["shares"]))
+        top = sorted(rows, key=lambda d: d["market_cap"], reverse=True)[:2]
+        self.picks.append([d.symbol.value for d in top])
+        return [d.symbol for d in top]
+
+    def on_data(self, slice):
+        for s in list(self.active_securities.keys()):
+            if not self.portfolio[s].invested and self.securities[s].price > 0:
+                self.set_holdings(s, 0.4)
+
+    def on_end_of_algorithm(self):
+        d2 = self.seen["DEMO2"]
+        before = [s for t, c, s in d2 if t <= date(2020, 8, 28)][-1]
+        after = [s for t, c, s in d2 if t >= date(2020, 9, 1)][0]
+        assert (before, after) == (50e6, 200e6), (before, after)
+        caps = [c for t, c, s in d2 if date(2020, 8, 25) <= t <= date(2020, 9, 5)]
+        assert max(caps) / min(caps) < 1.3, caps
+        assert "DEMO5" in self.seen and min(t for t, *_ in self.seen["DEMO5"]) < date(2019, 7, 1)
+        assert "DEMOE" not in self.seen
+        assert self.picks[-1] == ["DEMO2", "DEMO1"], self.picks[-1]
+        held = sorted(h.symbol.value for h in self.portfolio.values() if h.invested)
+        assert held == ["DEMO1", "DEMO2"], held
+        self.log("US CAP OK")
+PY
+klean backtest UsCap >uscap.txt 2>&1 || { tail -30 uscap.txt; tail -30 UsCap/backtests/*/log.txt; fail "the US market cap backtest"; }
+grep -q "US CAP OK" UsCap/backtests/*/log.txt || fail "the US market cap backtest didn't reach its checks"
+echo "US market caps: split-adjusted SEC shares, selected and traded by plain LEAN"
+
 step "E2E OK ($WS)"

@@ -2,7 +2,7 @@
 
 LEAN already has everything else US equities need (market hours with holidays, symbol
 properties, fees), so only the data is copied. The target's ``daily``, ``map_files``,
-``factor_files`` and ``fundamental/coarse`` folders are made to match the build exactly: files
+``factor_files``, ``fundamental/coarse`` and ``universe`` folders are made to match the build exactly: files
 the build doesn't have are removed there, because a stale map file (LEAN's own sample data, or a
 security an earlier build had) would make LEAN resolve a ticker to the wrong security.
 """
@@ -16,7 +16,7 @@ from krx_lean.lean_install import sync_tree
 
 log = logging.getLogger(__name__)
 
-MIRRORED = ("daily", "map_files", "factor_files", "fundamental/coarse")
+MIRRORED = ("daily", "map_files", "factor_files", "fundamental/coarse", "universe")
 
 
 def install(root: Path, lean_data: Path) -> dict:

@@ -85,6 +85,56 @@ class UsFirst(QCAlgorithm):
 
 then `klean backtest UsFirst`. Fees are LEAN's default US model (Interactive Brokers' rates).
 
+## Market caps from SEC EDGAR
+
+Optional, for "top N by market cap" universes. SEC's bulk files are free and need no account, but
+SEC asks automated clients for a name and an e-mail address. Add it to `~/.config/krx-lean.env`
+(it is sent only to sec.gov, in the User-Agent header SEC's
+[fair access rules](https://www.sec.gov/os/accessing-edgar-data) ask for):
+
+```bash
+SEC_USER_AGENT="Your Name you@example.com"
+```
+
+Then:
+
+```bash
+usa-lean --root ~/usa-data sec        # about 3 GB download, ~20 minutes; keeps a small extract
+usa-lean --root ~/usa-data build
+usa-lean --root ~/usa-data lean-install --lean-data ~/usa-workspace/data
+```
+
+With `SEC_USER_AGENT` set, `all` refreshes it every two weeks. What it does:
+
+- **Shares outstanding** per filing: the cover page's count (`dei:EntityCommonStockSharesOutstanding`,
+  summed over share classes), else the balance sheet's, else the weighted average. Kept in
+  `raw/sec/shares.csv.gz` with each company's names and tickers in `companies.csv.gz`.
+- **Matching** each security to a company (CIK): by its tickers (SEC's current tickers) and by its
+  Alpaca name against the company's name and former names, accepted only if the company published
+  a count during the security's life (so a reused ticker's company of today isn't given an older
+  security). `securities.csv` gets a `cik` column.
+- **Point in time**: a count is used from the day after its filing date, for at most 450 days, and
+  adjusted for splits between its as-of date and the day with the security's own split factors.
+- `lean/equity/usa/universe/yyyyMMdd.zip`, one per trading day:
+  `sid,ticker,close,volume,dollar_volume,market_cap,shares,cik` for every security in the coarse
+  universe (no warrants, rights, units, preferred shares). `market_cap` is 0 where no count is known.
+
+In an algorithm, copy `examples/python/usa_models.py` next to `main.py`:
+
+```python
+from usa_models import UsaUniverseData
+self.add_universe(UsaUniverseData, "usa-universe", Resolution.DAILY, self.select)   # rows: d["market_cap"], ...
+```
+
+`examples/python/usa_top_market_cap/main.py` holds the 20 largest companies, rebalanced monthly.
+
+Limitations: a company is matched only if SEC still lists one of its tickers or its name matches
+(delisted companies are often found by name only); ETFs and funds have no count; for ADRs, SEC
+counts are the foreign company's ordinary shares, not ADSs, so their market cap is off by the ADS
+ratio; companies with several listed share classes (GOOG, GOOGL) show the company's total market
+cap on each (as LEAN's Morningstar data does). The build log's `market_caps` tells how much of the
+trading has one (`dollar_volume_with_cap`).
+
 ## Raw files
 
 Under `<root>/raw/alpaca/`, kept exactly as Alpaca sends them, so the build can change without
