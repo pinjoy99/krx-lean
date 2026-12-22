@@ -188,6 +188,40 @@ def split_events(actions: dict[str, list[dict]]) -> dict[str, list[tuple[str, fl
     return out
 
 
+def spin_off_events(actions: dict[str, list[dict]]) -> list[tuple[str, str, str, float]]:
+    """[(source ticker, ex date, new ticker, new shares per source share)] from Alpaca's
+    ``spin_offs`` records (recent years; older spin-offs appear as reverse splits, see
+    ``factor_rows``)."""
+    out = []
+    for r in actions.get("spin_offs", []):
+        ex = _day(r.get("ex_date") or r.get("process_date"))
+        try:
+            rate = float(r["new_rate"]) / float(r["source_rate"])
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            continue
+        if r.get("source_symbol") and r.get("new_symbol") and ex and rate > 0:
+            out.append((r["source_symbol"], ex, r["new_symbol"], rate))
+    return out
+
+
+def spin_off_values(spin_offs: list[tuple[str, str, str, float]], stage: Path,
+                    calendar: list[str]) -> dict[str, list[tuple[str, float]]]:
+    """source ticker -> [(ex date, value per source share)]: the new shares at the new ticker's
+    first close within 5 trading days of the ex date. A spin-off whose new ticker has no such bar
+    is left to the price-drop rule in ``factor_rows``."""
+    out: dict[str, list[tuple[str, float]]] = {}
+    for source, ex, new, rate in spin_offs:
+        path = stage / f"{file_name(new)}.csv"
+        if not path.exists():
+            continue
+        i = bisect.bisect_left(calendar, ex)
+        until = calendar[min(i + 5, len(calendar) - 1)]
+        first = next(((d, c) for d, _, _, _, c, _ in load_staged(stage, file_name(new)) if ex <= d <= until), None)
+        if first:
+            out.setdefault(source, []).append((ex, rate * first[1]))
+    return out
+
+
 def dividend_events(actions: dict[str, list[dict]]) -> dict[str, list[tuple[str, float]]]:
     """ticker -> [(ex date, cash per share)]."""
     out: dict[str, list[tuple[str, float]]] = {}
@@ -350,26 +384,41 @@ def map_rows(sec: Security) -> list[list[str]]:
 
 
 def factor_rows(bars: list[tuple[str, float]], splits: list[tuple[str, float]],
-                dividends: list[tuple[str, float]]) -> tuple[list[list[str]], list[dict]]:
+                dividends: list[tuple[str, float]],
+                spin_offs: list[tuple[str, float]] = ()) -> tuple[list[list[str]], list[dict]]:
     """LEAN factor file rows for one security, plus the events used (for factor_events.csv).
 
     ``bars`` is [(date, raw close)] over the security's life, ``splits`` and
     ``dividends`` [(ex date, value)] already limited to the ticker in use at the time. Each event
     gets a row on the last trading day before its ex date, with that day's close as the reference
     price; a row's factors apply to prices up to its date (back to the row before). The price
-    factor of a dividend is ``(close - dividend) / close``."""
+    factor of a dividend is ``(close - dividend) / close``, and of a spin-off the same with the
+    value of the new shares (``spin_offs``: [(ex date, value per share)]).
+
+    Before 2022 Alpaca lists spin-offs as reverse splits with meaningless ratios (Delphi -> Aptiv
+    on 2017-12-05: "1-for-3", the price fell from 104.30 to 56.50). A reverse split the price
+    doesn't confirm, on a day the price fell 3% to 70%, is taken as such a spin-off: price factor
+    close / close before (that day's market move included)."""
     if not bars:
         return [], []
     dates = [b[0] for b in bars]
     events: dict[str, dict] = {}
     used = []
-    for kind, items in (("split", splits), ("dividend", dividends)):
+    for kind, items in (("split", splits), ("dividend", dividends), ("spin-off", spin_offs)):
         for ex, value in items:
             i = bisect.bisect_left(dates, ex)          # first bar on or after the ex date
             if i == 0 or i == len(dates):
                 continue
             if kind == "split":
                 j = split_day(bars, i, value)
+                if j is None and value > 1 and bars[i - 1][1] > 0 and 0.3 <= bars[i][1] / bars[i - 1][1] <= 0.97:
+                    cum, close = bars[i - 1]
+                    factor = bars[i][1] / close
+                    ev = events.setdefault(cum, {"split": 1.0, "price": 1.0, "ref": close})
+                    ev["price"] *= factor
+                    used.append({"type": "split", "date": dates[i], "cum_date": cum, "ratio": factor,
+                                 "applied": "as spin-off"})
+                    continue
                 if j is None:
                     used.append({"type": "split", "date": dates[i], "cum_date": dates[i - 1], "ratio": value,
                                  "applied": "skipped"})
@@ -384,7 +433,7 @@ def factor_rows(bars: list[tuple[str, float]], splits: list[tuple[str, float]],
             ev = events.setdefault(cum, {"split": 1.0, "price": 1.0, "ref": close})
             if 0 < value < close:
                 ev["price"] *= (close - value) / close
-                used.append({"type": "dividend", "date": dates[i], "cum_date": cum,
+                used.append({"type": kind, "date": dates[i], "cum_date": cum,
                              "ratio": (close - value) / close, "amount": value})
     events = {d: e for d, e in events.items() if e["split"] != 1 or e["price"] != 1}
     if not events:
@@ -464,6 +513,7 @@ def build(root: Path) -> dict:
     assets = alpaca.latest_assets(root)
     actions = load_actions(root)
     splits, dividends, renames = split_events(actions), dividend_events(actions), rename_events(actions)
+    spin_offs = spin_off_values(spin_off_events(actions), stage, calendar)
 
     # 1. each ticker's daily file; its trading days and where a long gap cuts it
     days: dict[str, array] = {}
@@ -494,12 +544,14 @@ def build(root: Path) -> dict:
     audit.write("permtick,type,date,cum_date,ratio,amount,applied\n")
     keep_map, keep_factor = set(), set()
     sec_rows = []
-    split_use = {"yes": 0, "moved": 0, "skipped": 0}
+    split_use = {"yes": 0, "moved": 0, "as spin-off": 0, "skipped": 0}
+    n_spin = 0
     cache: dict[str, list[Bar]] = {}
     for sec in secs:
         life: list[tuple[str, str, float, int]] = []    # date, ticker, close, volume
         sp: list[tuple[str, float]] = []
         dv: list[tuple[str, float]] = []
+        so: list[tuple[str, float]] = []
         for seg in sec.segments:
             if seg.ticker not in cache:
                 cache.clear()
@@ -509,16 +561,18 @@ def build(root: Path) -> dict:
                     life.append((d, seg.ticker, c, v))
             sp += [(ex, r) for ex, r in splits.get(seg.ticker, []) if seg.first < ex <= seg.last]
             dv += [(ex, r) for ex, r in dividends.get(seg.ticker, []) if seg.first < ex <= seg.last]
+            so += [(ex, v) for ex, v in spin_offs.get(seg.ticker, []) if seg.first < ex <= seg.last]
         name = file_name(sec.permtick)
         write_rows(lean / "map_files" / f"{name}.csv", map_rows(sec))
         keep_map.add(f"{name}.csv")
-        rows, used = factor_rows([(d, c) for d, _, c, _ in life], sorted(sp), sorted(dv))
+        rows, used = factor_rows([(d, c) for d, _, c, _ in life], sorted(sp), sorted(dv), sorted(so))
         if rows:
             write_rows(lean / "factor_files" / f"{name}.csv", rows)
             keep_factor.add(f"{name}.csv")
         for e in used:
             if e["type"] == "split":
                 split_use[e["applied"]] += 1
+            n_spin += e["type"] == "spin-off"
             audit.write(f"{sec.permtick},{e['type']},{e['date']},{e['cum_date']},{e['ratio']:.10g},"
                         f"{e.get('amount', '')},{e.get('applied', '')}\n")
         the_sid = sid(sec.segments[0].ticker, sec.first)
@@ -564,7 +618,7 @@ def build(root: Path) -> dict:
     shutil.rmtree(stage.parent, ignore_errors=True)
     stats = {"tickers": len(tickers), "securities": len(secs), "active": sum(s.active for s in secs),
              "renames_joined": n_joined, "renames_reported": len(renames), "factor_files": len(keep_factor),
-             "splits": split_use, "coarse_days": len(keep_coarse), "removed": pruned,
+             "splits": split_use, "spin_offs": n_spin, "coarse_days": len(keep_coarse), "removed": pruned,
              "first_date": calendar[0], "last_date": calendar[-1]}
     log.info("build: %s", stats)
     if split_use["skipped"]:

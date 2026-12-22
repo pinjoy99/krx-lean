@@ -80,6 +80,30 @@ class UnitsTest(unittest.TestCase):
         three_for_two = [(f"d{i}", c) for i, c in enumerate([30.0, 30.0, 30.3, 30.0])]
         self.assertIsNone(build.split_day(three_for_two, 2, 2 / 3))   # a 1% move isn't a 3-for-2 split
 
+    def test_spin_offs(self):
+        bars = [("20171201", 102.0), ("20171204", 104.3), ("20171205", 56.5), ("20171206", 55.0)]
+        # an Alpaca spin_offs record: the new shares worth 30 per share on the ex date
+        rows, used = build.factor_rows(bars, [], [], [("20171205", 30.0)])
+        self.assertEqual(rows[1][:2], ["20171204", build._fmt((104.3 - 30.0) / 104.3)])
+        self.assertEqual(used[0]["type"], "spin-off")
+        # before 2022: a "1-for-3 reverse split" with the price falling 46% is taken as a spin-off
+        rows, used = build.factor_rows(bars, [("20171205", 3.0)], [])
+        self.assertEqual((rows[1][:3], used[0]["applied"]), (["20171204", build._fmt(56.5 / 104.3), "1"], "as spin-off"))
+        # a forward split the price doesn't confirm is still just skipped
+        self.assertEqual(build.factor_rows(bars, [("20171205", 0.1)], [])[1][0]["applied"], "skipped")
+
+    def test_spin_off_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            (stage / "fg.csv").write_text("20221201,30,31,29,30.5,1000\n20221202,31,31,30,30.8,900\n")
+            actions = {"spin_offs": [{"source_symbol": "FNF", "new_symbol": "FG", "source_rate": 1,
+                                      "new_rate": 0.068, "ex_date": "2022-12-01"},
+                                     {"source_symbol": "XX", "new_symbol": "NOBARS", "source_rate": 1,
+                                      "new_rate": 1, "ex_date": "2022-12-01"}]}
+            values = build.spin_off_values(build.spin_off_events(actions), stage, ["20221130", "20221201", "20221202"])
+        self.assertEqual(list(values), ["FNF"])
+        self.assertAlmostEqual(values["FNF"][0][1], 0.068 * 30.5)
+
     def test_rename_switches(self):
         from array import array
         r = lambda a, b: array("H", range(a, b))     # trading days a..b-1 as calendar positions

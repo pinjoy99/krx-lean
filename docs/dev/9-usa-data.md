@@ -140,7 +140,14 @@ plus `<root>/securities.csv` (each security: tickers, dates, active, exchange, k
   [2. Data pipeline](2-data-pipeline.md) for KRX). A split is applied on the day the price
   actually moves by about its ratio (within half its size on a log scale), looked for from 3
   trading days before to 5 after Alpaca's ex date; a split whose price never moves (ASTI 5000:1
-  in 2022, price unchanged) is skipped. `factor_events.csv` says `yes`, `moved` or `skipped`.
+  in 2022, price unchanged) is skipped. A split of 5× or more is looked for up to 10 days after.
+- **Spin-offs.** From Alpaca's `spin_offs` records (recent years): a price factor like a
+  dividend's, with the new shares' value at the new ticker's first close within 5 trading days.
+  Older spin-offs Alpaca lists as reverse splits with meaningless ratios (Delphi → Aptiv
+  2017-12-05 as "1-for-3", the price falling from 104.30 to 56.50); a reverse split the price
+  doesn't confirm, on a day the price fell 3% to 70%, is taken as a spin-off with the factor
+  close / close before (that day's market move included). `factor_events.csv` says `yes`,
+  `moved`, `as spin-off` or `skipped` for each split, and lists spin-offs as `spin-off`.
 - **Coarse universe.** Every security trading that day except warrants, rights, units and
   preferred shares (by the asset's name); ETFs are in. `HasFundamentalData` is `False`: there are
   no fundamentals yet, so `Fundamental` fields such as market cap are empty.
@@ -149,7 +156,7 @@ plus `<root>/securities.csv` (each security: tickers, dates, active, exchange, k
 
 - **History starts in January 2016** (Alpaca's free history). Before that, phase 3 adds reading
   your own QuoteMedia files.
-- Spin-offs, stock dividends and mergers don't adjust prices yet; only splits and cash dividends do.
+- Stock dividends don't adjust prices yet; a spin-off taken from the price drop includes that day's market move.
 - No market cap or other fundamentals until phase 2 (SEC EDGAR).
 - The rules above are checked on the synthetic demo and in unit tests; the first real download
   is the real test (watch `splits` and `renames_joined` vs `renames_reported` in the build log).

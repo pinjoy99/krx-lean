@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.49 — 2026-12-22
+
+- **Spin-offs adjust US prices.** From Alpaca's `spin_offs` records (recent years: FNF → FG,
+  DuPont → Qnity): a price factor with the new shares' value at the new ticker's first close.
+  Older spin-offs Alpaca lists as reverse splits with made-up ratios (Delphi → Aptiv, EQT →
+  Equitrans, DuPont → Corteva, Arconic → Alcoa): a reverse split the price doesn't confirm, on a
+  day the price fell 3-70%, is now taken as a spin-off, factor close / close before. Before, a
+  backtest holding DLPH through 2017-12-05 lost 46% that holders didn't lose.
+
 ## 0.0.48 — 2026-12-22
 
 - A split of 5x or more is looked for up to 10 trading days after Alpaca's ex date (5 before):
