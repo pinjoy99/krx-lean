@@ -171,8 +171,16 @@ class AlpacaTest(unittest.TestCase):
             self.assertEqual([r["date"] for r in rows if r["symbol"] == "DLST"], ["20160104", "20160105"])
         self.assertEqual(len([r for r in rows if r["symbol"] == "AAA"]), 2)      # the rest kept
         self.assertIn("DLST", alpaca.fetched_path(self.root).read_text().split())
+        alpaca.fetched_path(self.root).unlink()     # as after an interrupted run: January is done
+        stats = alpaca.scrape_bars(self.client, self.root, last_day=last_day)
+        self.assertEqual(stats["added_to"], 1)      # February only (DLST had no February bars)
         stats = alpaca.scrape_bars(self.client, self.root, last_day=last_day)
         self.assertEqual((stats["new_symbols"], stats["added_to"]), (0, 0))
+
+    def test_bars_end_avoids_the_last_15_minutes(self):
+        now = dt.datetime(2026, 12, 22, 3, 41, tzinfo=dt.timezone.utc)    # 22:41 in New York, 12-21
+        self.assertEqual(alpaca.bars_end("2026-12-18", now), "2026-12-18")
+        self.assertEqual(alpaca.bars_end("2026-12-21", now), "2026-12-22T03:25:00Z")
 
     def test_tickers_from_corporate_actions(self):
         path = alpaca.actions_path(self.root, "201601")

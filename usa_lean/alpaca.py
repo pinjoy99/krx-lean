@@ -86,6 +86,8 @@ class AlpacaClient(Client):
     def request(self, url: str, params: dict) -> dict | list:
         self._throttle()
         resp = self.session.get(url, params=params, timeout=self.timeout)
+        if resp.status_code == 403 and "subscription" in resp.text:
+            raise AlpacaError(f"Alpaca's plan refused the request (403: {redact(resp.text[:200], *self.secrets)})")
         if resp.status_code in (401, 403):
             raise AlpacaError(f"Alpaca refused the request ({resp.status_code}: {redact(resp.text[:200], *self.secrets)}); "
                               "check ALPACA_PAPER_KEY_ID / ALPACA_PAPER_SECRET_KEY (an Alpaca paper account's keys)")
@@ -119,7 +121,7 @@ class AlpacaClient(Client):
 
     def _bars(self, symbols: list[str], start: str, end: str) -> list[dict]:
         rows: list[dict] = []
-        params = {"symbols": ",".join(symbols), "timeframe": "1Day", "start": start, "end": end,
+        params = {"symbols": ",".join(symbols), "timeframe": "1Day", "start": start, "end": bars_end(end),
                   "adjustment": "raw", "feed": "sip", "asof": "-", "limit": 10000, "sort": "asc"}
         while True:
             page = self.request(f"{self.base_url}/v2/stocks/bars", params)
@@ -175,6 +177,16 @@ def month_range(month: str, last_day: dt.date) -> tuple[str, str]:
     first = dt.date(int(month[:4]), int(month[4:]), 1)
     nxt = dt.date(first.year + (first.month == 12), first.month % 12 + 1, 1)
     return first.isoformat(), min(nxt - dt.timedelta(days=1), last_day).isoformat()
+
+
+def bars_end(end: str, now: dt.datetime | None = None) -> str:
+    """The ``end`` to send for bars up to the day ``end`` (YYYY-MM-DD). Alpaca reads a plain date as
+    the end of that day, and the free plan refuses SIP data of the last 15 minutes, so today's
+    date (after 20:00 in New York, when today's bar is final) is sent as 16 minutes ago."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    if end < now.astimezone(NEW_YORK).date().isoformat():
+        return end
+    return (now - dt.timedelta(minutes=16)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def last_complete_day(now: dt.datetime | None = None) -> dt.date:
@@ -355,6 +367,7 @@ def scrape_bars(client: AlpacaClient, root: Path, symbols: list[str] | None = No
         done = (set(fetched_path(root).read_text(encoding="utf-8").split()) if fetched_path(root).exists()
                 else listed_symbols(root))        # what months fetched before 0.0.52 were asked for
         new = [s for s in symbols if s not in done]
+    new_set = set(new)
     recent = (last_day - dt.timedelta(days=RECENT_DAYS)).strftime("%Y%m")
     stats = {"fetched": 0, "skipped": 0, "bars": 0, "symbols": len(symbols), "new_symbols": len(new), "added_to": 0}
     try:   # one request that must work: if Alpaca rejects it, stop instead of skipping every symbol
@@ -368,11 +381,15 @@ def scrape_bars(client: AlpacaClient, root: Path, symbols: list[str] | None = No
             if not new:
                 stats["skipped"] += 1
                 continue
+            have = read_bars(path)
+            if any(r["symbol"] in new_set for r in have):   # filled in by an interrupted earlier run
+                stats["skipped"] += 1
+                continue
             added: list[dict] = []
             for i in range(0, len(new), BATCH):
                 added += client.bars(new[i:i + BATCH], first, last)
             asked = set(new)        # rows of these from an interrupted earlier run are replaced
-            write_bars(path, [r for r in read_bars(path) if r["symbol"] not in asked] + added)
+            write_bars(path, [r for r in have if r["symbol"] not in asked] + added)
             _save_rejected(client, root)
             stats["added_to"] += 1
             stats["bars"] += len(added)

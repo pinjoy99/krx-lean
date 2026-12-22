@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.53 — 2026-12-22
+
+- `usa-lean bars` after 20:00 New York time stopped with Alpaca's 403 "subscription does not
+  permit querying recent SIP data": today's date was sent as the end, which Alpaca reads as the
+  end of the day. It is now sent as 16 minutes ago; the 403 no longer blames the keys.
+- An interrupted run adding new tickers to months on disk resumes where it stopped: a month that
+  already has bars of the new tickers is skipped.
+
 ## 0.0.52 — 2026-12-22
 
 - **US: delisted stocks were missing.** Alpaca's asset list keeps a delisted stock only under a
