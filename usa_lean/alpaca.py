@@ -324,6 +324,62 @@ def add_symbols(root: Path, source: Path) -> int:
     return len(found - known)
 
 
+def extra_names_path(root: Path) -> Path:
+    return root / "raw" / "alpaca" / "extra-names.csv"
+
+
+def add_names(root: Path, source: Path) -> int:
+    """Company names for tickers Alpaca's asset list has no name for (delisted ones), from a CSV
+    with a ``ticker``/``symbol`` column and a ``company_name``/``name``/``security name`` column
+    (QuoteMedia's ticker list). Kept in ``extra-names.csv``; the build uses them to find the
+    company at SEC. Returns the number of names added or changed."""
+    with open(source, encoding="utf-8", errors="replace", newline="") as f:
+        rows = list(csv.reader(f))
+    head = [h.strip().lower() for h in rows[0]] if rows else []
+    tcol = next((head.index(c) for c in ("ticker", "symbol") if c in head), None)
+    ncol = next((head.index(c) for c in ("company_name", "name", "security name", "company") if c in head), None)
+    if tcol is None or ncol is None:
+        raise SystemExit(f"{source}: needs a ticker (or symbol) column and a company_name (or name) column")
+    path = extra_names_path(root)
+    known = {}
+    if path.exists():
+        with open(path, encoding="utf-8", newline="") as f:
+            known = {r["ticker"]: r["name"] for r in csv.DictReader(f)}
+    n = 0
+    for r in rows[1:]:
+        if len(r) <= max(tcol, ncol):
+            continue
+        t, name = r[tcol].strip().upper(), r[ncol].strip()
+        if "_P" in t or not name:
+            continue
+        t = t.replace("_", ".")
+        if TICKER.fullmatch(t) and known.get(t) != name:
+            known[t] = name
+            n += 1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(["ticker", "name"])
+    w.writerows(sorted(known.items()))
+    path.write_text(buf.getvalue(), encoding="utf-8")
+    return n
+
+
+def known_names(root: Path) -> dict[str, str]:
+    """ticker -> company name: ``extra-names.csv``, then every saved asset list, the latest last
+    (a delisted stock keeps the name it had while listed)."""
+    names: dict[str, str] = {}
+    path = extra_names_path(root)
+    if path.exists():
+        with open(path, encoding="utf-8", newline="") as f:
+            names.update((r["ticker"], r["name"]) for r in csv.DictReader(f))
+    for p in sorted((root / "raw" / "alpaca" / "assets").glob("*.json.gz")):
+        a = read_json(p)
+        for status in ("inactive", "active"):
+            names.update((x["symbol"], x["name"]) for x in a.get(status, []) if x.get("name") and x.get("symbol"))
+    return names
+
+
 def symbols_to_fetch(root: Path) -> list[str]:
     """Every ticker to ask for: the asset list's, every ticker a corporate action names, and the
     extra ones added with ``usa-lean add-symbols``; less the ones Alpaca refused before."""

@@ -51,6 +51,7 @@ FACTS_URL = "https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zi
 SUBMISSIONS_URL = "https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip"
 CONCEPTS = (("dei", "EntityCommonStockSharesOutstanding"), ("us-gaap", "CommonStockSharesOutstanding"),
             ("us-gaap", "WeightedAverageNumberOfSharesOutstandingBasic"))
+FLOAT = "EntityPublicFloat"   # dollars: the last resort, for companies that count shares only per class
 MAX_AGE_DAYS = 450          # a count older than this (as of its date) isn't used
 MIN_SHARES = 1000           # smaller counts are tagging errors (thousands, or one share class's par)
 
@@ -104,6 +105,13 @@ def shares_rows(facts: dict) -> list[tuple]:
                 continue
             if val >= MIN_SHARES and f.get("end") and f.get("filed") and f.get("accn"):
                 out.append((name, f["accn"], f["end"], f["filed"], f.get("form", ""), val))
+    for f in facts.get("facts", {}).get("dei", {}).get(FLOAT, {}).get("units", {}).get("USD", []):
+        try:
+            val = int(float(f["val"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if val >= MIN_SHARES and f.get("end") and f.get("filed") and f.get("accn"):
+            out.append((FLOAT, f["accn"], f["end"], f["filed"], f.get("form", ""), val))
     return out
 
 
@@ -196,6 +204,11 @@ def norm_name(name: str) -> str:
     return " ".join(words)
 
 
+def name_key(name: str) -> str:
+    """norm_name without spaces: 'ExxonMobil Holdings Corp' and 'Exxon Mobil Corporation' agree."""
+    return norm_name(name).replace(" ", "")
+
+
 def norm_ticker(t: str) -> str:
     return t.strip().upper().replace("-", ".")
 
@@ -207,6 +220,7 @@ class Companies:
         self.by_ticker: dict[str, set[str]] = {}
         self.by_name: dict[str, set[str]] = {}
         self.names: dict[str, str] = {}
+        self.first_words: dict[str, set[str]] = {}
         self.series: dict[str, SharesSeries] = {}
         if not self.ok:
             return
@@ -220,32 +234,40 @@ class Companies:
             for t in filter(None, r["tickers"].split(";")):
                 self.by_ticker.setdefault(norm_ticker(t), set()).add(cik)
             for n in [r["name"], *filter(None, r["former_names"].split("|"))]:
-                if norm_name(n):
-                    self.by_name.setdefault(norm_name(n), set()).add(cik)
+                if name_key(n):
+                    self.by_name.setdefault(name_key(n), set()).add(cik)
+                    self.first_words.setdefault(cik, set()).add(norm_name(n).split()[0])
 
-    def match(self, tickers: list[str], name: str, first: str, last: str) -> str | None:
-        """The CIK of a security with these tickers, Alpaca name and life (YYYYMMDD), or None."""
+    def match(self, tickers: list[str], name: str, first: str, last: str) -> list[str]:
+        """The CIKs of a security with these tickers, Alpaca name and life (YYYYMMDD), best
+        first; the later ones fill days the first has no count for (a company that moved into a
+        new holding company: Exxon in 2026, Disney in 2019). A company found by ticker only must
+        share the first word of its name, unless the security has no name (Barclays Bank lists
+        its ETNs' tickers)."""
         by_t = set().union(*(self.by_ticker.get(norm_ticker(t), set()) for t in tickers)) if tickers else set()
-        by_n = self.by_name.get(norm_name(name), set()) if name and norm_name(name) else set()
-        best, key = None, None
+        key = name_key(name) if name else ""
+        by_n = self.by_name.get(key, set()) if key else set()
+        word = norm_name(name).split()[0] if key else ""
+        found = []
         for cik in by_t | by_n:
+            if cik in by_t and cik not in by_n and word and word not in self.first_words.get(cik, set()):
+                continue
             s = self.series.get(cik)
             n = s.published_between(first, last) if s else 0
-            if not n:
-                continue
-            k = (cik in by_t and cik in by_n, cik in by_t, cik in by_n, n)
-            if key is None or k > key:
-                best, key = cik, k
-        return best
+            if n:
+                found.append(((cik in by_t and cik in by_n, cik in by_t, cik in by_n, n), cik))
+        return [cik for _, cik in sorted(found, reverse=True)]
 
 
 class SharesSeries:
     """One company's shares counts: per filing the cover page's count (summed over share
-    classes), else the balance sheet's, else the weighted average."""
+    classes), else the balance sheet's, else the weighted average, else the public float in
+    dollars (``is_float``: turned into shares at the security's price on its as-of date)."""
 
     def __init__(self, facts: list[tuple]):
         by_accn: dict[str, dict] = {}
         rank = {name: i for i, (_, name) in enumerate(CONCEPTS)}
+        rank[FLOAT] = len(CONCEPTS)
         for concept, accn, end, filed, val in facts:
             a = by_accn.setdefault(accn, {"filed": filed, "by": {}})
             a["filed"] = min(a["filed"], filed)
@@ -257,7 +279,7 @@ class SharesSeries:
             vals = a["by"][(r, end)]
             shares = vals[0] if len(set(vals)) == 1 else sum(set(vals))
             avail = (dt.date.fromisoformat(a["filed"]) + dt.timedelta(days=1)).strftime("%Y%m%d")
-            points.append((avail, end.replace("-", ""), shares))
+            points.append((avail, end.replace("-", ""), shares, r == len(CONCEPTS)))
         points.sort()
         self.points = points
         self.avail = [p[0] for p in points]
@@ -265,11 +287,11 @@ class SharesSeries:
     def published_between(self, first: str, last: str) -> int:
         return bisect.bisect_right(self.avail, last) - bisect.bisect_left(self.avail, first)
 
-    def on(self, day: str) -> tuple[str, int] | None:
-        """(as-of date, shares) of the latest count known on ``day``, or None."""
+    def on(self, day: str) -> tuple[str, int, bool] | None:
+        """(as-of date, shares or float dollars, is_float) of the latest count known on ``day``."""
         i = bisect.bisect_right(self.avail, day) - 1
         if i < 0:
             return None
-        _, asof, shares = self.points[i]
+        _, asof, value, is_float = self.points[i]
         age = (dt.date(int(day[:4]), int(day[4:6]), int(day[6:])) - dt.date(int(asof[:4]), int(asof[4:6]), int(asof[6:]))).days
-        return (asof, shares) if age <= MAX_AGE_DAYS else None
+        return (asof, value, is_float) if age <= MAX_AGE_DAYS else None

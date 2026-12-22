@@ -107,12 +107,26 @@ usa-lean --root ~/usa-data lean-install --lean-data ~/usa-workspace/data
 With `SEC_USER_AGENT` set, `all` refreshes it every two weeks. What it does:
 
 - **Shares outstanding** per filing: the cover page's count (`dei:EntityCommonStockSharesOutstanding`,
-  summed over share classes), else the balance sheet's, else the weighted average. Kept in
+  summed over share classes), else the balance sheet's, else the weighted average, else the public
+  float (`dei:EntityPublicFloat`, dollars) turned into shares at the security's close on its date:
+  for companies that count shares only per class (Visa, Berkshire), a little low since the float
+  leaves out insiders' shares. Kept in
   `raw/sec/shares.csv.gz` with each company's names and tickers in `companies.csv.gz`.
 - **Matching** each security to a company (CIK): by its tickers (SEC's current tickers) and by its
-  Alpaca name against the company's name and former names, accepted only if the company published
-  a count during the security's life (so a reused ticker's company of today isn't given an older
-  security). `securities.csv` gets a `cik` column.
+  name against the company's name and former names (ignoring spaces: ExxonMobil = Exxon Mobil),
+  accepted only if the company published a count during the security's life (so a reused ticker's
+  company of today isn't given an older security). A company found by ticker only must share the
+  first word of the security's name (Barclays Bank lists its ETNs' tickers). When several match,
+  the best is used and the others fill the days it has no count for: a company that moved into a
+  new holding company (Disney 2019, Broadcom 2018, Exxon 2026) keeps its history.
+  `securities.csv` gets a `cik` column (the best match).
+- **Names of delisted stocks**: Alpaca's asset list doesn't name a delisted stock any more, and SEC
+  drops its ticker, so it can only be found by name. Names come from every asset list `usa-lean`
+  has saved (a stock delisted from now on keeps its name) and from `usa-lean add-names FILE`, a CSV
+  with `ticker` and `company_name` columns, such as QuoteMedia's ticker list:
+  ```bash
+  usa-lean --root ~/usa-data add-names ~/usa-data/raw/QUOTEMEDIA_TICKERS.csv
+  ```
 - **Point in time**: a count is used from the day after its filing date, for at most 450 days, and
   adjusted for splits between its as-of date and the day with the security's own split factors.
 - `lean/equity/usa/universe/yyyyMMdd.zip`, one per trading day:

@@ -61,6 +61,9 @@ def _main(argv: list[str] | None = None) -> int:
     ad = sub.add_parser("add-symbols", help="add tickers Alpaca's asset list lacks (delisted ones) to the download "
                         "list, from a file: one per line, or a CSV with a ticker column; then run `usa-lean bars`")
     ad.add_argument("file", type=Path)
+    an = sub.add_parser("add-names", help="company names for delisted tickers, from a CSV with ticker and "
+                        "company_name columns (QuoteMedia's QUOTEMEDIA_TICKERS.csv): used to find them at SEC")
+    an.add_argument("file", type=Path)
     qm = sub.add_parser("compare-quotemedia", help="compare the build with your QuoteMedia files where both have "
                         "data: month-to-month adjusted returns, and tickers missing here (reads the file once, a few minutes)")
     qm.add_argument("prices", type=Path, help="QUOTEMEDIA_PRICES.csv")
@@ -91,6 +94,10 @@ def _main(argv: list[str] | None = None) -> int:
         n = alpaca.add_symbols(root, args.file.expanduser())
         logging.info("add-symbols: %d new tickers in %s; `usa-lean bars` fetches them for every month",
                      n, alpaca.extra_symbols_path(root))
+        return 0
+    if args.cmd == "add-names":
+        n = alpaca.add_names(root, args.file.expanduser())
+        logging.info("add-names: %d names added to %s; run `usa-lean build`", n, alpaca.extra_names_path(root))
         return 0
     if args.cmd == "compare-quotemedia":
         quotemedia.print_summary(quotemedia.compare(root, args.prices.expanduser()))

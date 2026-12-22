@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.55 — 2026-12-22
+
+From the first real run (65% of trading volume with a market cap; 92% of stocks' volume, the rest
+being ETFs, which have none):
+- **Delisted stocks found by name**: `usa-lean add-names FILE` (QuoteMedia's ticker list) and every
+  saved Alpaca asset list give names to delisted tickers (TWTR, ATVI, PXD, ...), which SEC no longer
+  lists by ticker.
+- **Companies that moved into a new holding company** (Exxon 2026, Disney 2019, Broadcom 2018,
+  BlackRock 2024) keep their history: the predecessor's counts fill the days before the new one's.
+  Names are compared ignoring spaces.
+- **Public float** as the last resort for companies that report shares only per class (Visa,
+  Berkshire). Needs `usa-lean sec --force` once, to extract it.
+- A company found only by ticker must share the first word of the security's name: VXX, an ETN, had
+  Barclays Bank's market cap.
+
 ## 0.0.54 — 2026-12-22
 
 - **US market caps from SEC EDGAR** (phase 2). `usa-lean sec` downloads SEC's bulk company facts

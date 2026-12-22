@@ -105,21 +105,62 @@ class SecTest(unittest.TestCase):
             self.assertEqual(f.read().splitlines()[1], "1,Big Co Inc /DE/,Small Co,BIG;BIG-B,NYSE")
         c = sec.Companies(self.root)
         self.assertEqual(list(c.series), ["1"])                            # NO SHARES has no counts
-        self.assertEqual(c.series["1"].points, [("20200502", "20200420", 1_300_000), ("20200802", "20200630", 1_250_000)])
+        self.assertEqual(c.series["1"].points, [("20200502", "20200420", 1_300_000, False),
+                                                ("20200802", "20200630", 1_250_000, False)])
         self.assertEqual(c.series["1"].on("20200501"), None)               # filed that day: known the next
-        self.assertEqual(c.series["1"].on("20200502"), ("20200420", 1_300_000))
+        self.assertEqual(c.series["1"].on("20200502"), ("20200420", 1_300_000, False))
         self.assertIsNone(c.series["1"].on("20211201"))                    # over 450 days old
-        self.assertEqual(c.match(["BIG.B"], "", "20200101", "20201231"), "1")
-        self.assertEqual(c.match(["XYZ"], "Small Co. Common Stock", "20200101", "20201231"), "1")   # former name
-        self.assertIsNone(c.match(["BIG"], "", "20100101", "20151231"))   # BIG's counts start in 2020
+        self.assertEqual(c.match(["BIG.B"], "", "20200101", "20201231"), ["1"])
+        self.assertEqual(c.match(["XYZ"], "Small Co. Common Stock", "20200101", "20201231"), ["1"])   # former name
+        self.assertEqual(c.match(["BIG"], "", "20100101", "20151231"), [])  # BIG's counts start in 2020
+        # found by ticker only, with another company's name: an issuer listing its ETNs' tickers
+        self.assertEqual(c.match(["BIG"], "iPath Series B S&P 500 VIX ETN", "20200101", "20201231"), [])
 
     def test_shares_adjusted_for_a_split(self):
         from usa_lean import build
         s = sec.SharesSeries([("EntityCommonStockSharesOutstanding", "a", "2020-07-31", "2020-08-05", 50)])
         rows = [["20200828", "1", "0.25"], ["20501231", "1", "1"]]     # a 4-for-1 split after 2020-08-28
         factor = build.factors_on(rows)
-        self.assertEqual(build.shares_on(s, factor, "20200828"), 50)
-        self.assertEqual(build.shares_on(s, factor, "20200901"), 200)
+        self.assertEqual(build.shares_on([s], factor, "20200828"), 50)
+        self.assertEqual(build.shares_on([s], factor, "20200901"), 200)
+
+    def test_public_float_when_shares_are_only_per_class(self):
+        from usa_lean import build
+        s = sec.SharesSeries([(sec.FLOAT, "k", "2020-03-31", "2020-11-15", 400_000_000_000)])   # Visa-like
+        self.assertTrue(s.points[0][3])
+        factor = build.factors_on([])
+        self.assertEqual(build.shares_on([s], factor, "20201201", lambda d: 200.0), 2_000_000_000)
+        self.assertEqual(build.shares_on([s], factor, "20201201", lambda d: None), 0)
+        both = sec.SharesSeries([(sec.FLOAT, "k", "2020-03-31", "2020-11-15", 9), (
+            "EntityCommonStockSharesOutstanding", "k", "2020-10-31", "2020-11-15", 1_000_000)])
+        self.assertEqual(both.points[0][2:], (1_000_000, False))         # a count in the same filing wins
+
+    def test_a_new_holding_company_and_its_predecessor(self):
+        d = sec.sec_dir(self.root)
+        shares = ("cik,concept,accn,end,filed,form,val\n"
+                  "34088,EntityCommonStockSharesOutstanding,o1,2025-01-31,2025-02-20,10-K,4300000000\n"
+                  "2115436,EntityCommonStockSharesOutstanding,n1,2026-07-31,2026-08-03,10-Q,4200000000\n")
+        companies = ("cik,name,former_names,tickers,exchanges\n34088,EXXON MOBIL CORP /NJ/,,,\n"
+                     "2115436,ExxonMobil Holdings Corp,,XOM,NYSE\n")
+        sec._write_gz(d / "shares.csv.gz", shares)
+        sec._write_gz(d / "companies.csv.gz", companies)
+        c = sec.Companies(self.root)
+        ciks = c.match(["XOM"], "Exxon Mobil Corporation Common Stock", "20160104", "20261221")
+        self.assertEqual(ciks, ["2115436", "34088"])
+        from usa_lean import build
+        series = [c.series[x] for x in ciks]
+        self.assertEqual(build.shares_on(series, build.factors_on([]), "20250301"), 4_300_000_000)
+        self.assertEqual(build.shares_on(series, build.factors_on([]), "20260901"), 4_200_000_000)
+
+    def test_names_for_delisted_tickers(self):
+        from usa_lean import alpaca
+        qm = self.root / "QUOTEMEDIA_TICKERS.csv"
+        qm.write_text("ticker,exchange,company_name\nTWTR,NYSE,Twitter Inc\nBAC_P_E,NYSE,Pref\nBRK_B,NYSE,Berkshire\n")
+        self.assertEqual(alpaca.add_names(self.root, qm), 2)
+        self.assertEqual(alpaca.add_names(self.root, qm), 0)
+        alpaca.write_json(alpaca.assets_path(self.root, "202612"),
+                          {"active": [{"symbol": "BRK.B", "name": "Berkshire Hathaway Class B"}], "inactive": []})
+        self.assertEqual(alpaca.known_names(self.root), {"TWTR": "Twitter Inc", "BRK.B": "Berkshire Hathaway Class B"})
 
 
 if __name__ == "__main__":

@@ -499,13 +499,20 @@ def factors_on(rows: list[list[str]]):
 UNIVERSE_HEADER = "sid,ticker,close,volume,dollar_volume,market_cap,shares,cik\n"
 
 
-def shares_on(series: "edgar.SharesSeries", factor, day: str) -> int:
-    """Shares outstanding on ``day``: the latest SEC count known then, adjusted for the splits
-    between its as-of date and ``day`` with the security's split factors."""
-    known = series.on(day)
+def shares_on(series: list["edgar.SharesSeries"], factor, day: str, close_on=None) -> int:
+    """Shares outstanding on ``day``: the latest SEC count known then (from the first company in
+    ``series`` that has one), adjusted for the splits between its as-of date and ``day`` with the
+    security's split factors. A public float (dollars) is turned into shares at the security's
+    close on its as-of date (``close_on``)."""
+    known = next((k for k in (s.on(day) for s in series) if k), None)
     if not known:
         return 0
-    asof, shares = known
+    asof, shares, is_float = known
+    if is_float:
+        close = close_on(asof) if close_on else None
+        if not close:
+            return 0
+        shares = shares / close
     then, now = float(factor(asof)[1]), float(factor(day)[1])
     return round(shares * now / then) if then else 0
 
@@ -581,6 +588,7 @@ def build(root: Path) -> dict:
     keep_map, keep_factor = set(), set()
     sec_rows = []
     companies = edgar.Companies(root)
+    names = alpaca.known_names(root)
     universe_stage = stage.parent / "usa_universe"
     universe_stage.mkdir(parents=True, exist_ok=True)
     uhandles: dict[str, io.TextIOWrapper] = {}
@@ -620,17 +628,24 @@ def build(root: Path) -> dict:
             audit.write(f"{sec.permtick},{e['type']},{e['date']},{e['cum_date']},{e['ratio']:.10g},"
                         f"{e.get('amount', '')},{e.get('applied', '')}\n")
         the_sid = sid(sec.segments[0].ticker, sec.first)
-        kind = kind_of(sec.ticker, sec.asset.get("name", ""))
-        cik = (companies.match([x.ticker for x in sec.segments], sec.asset.get("name", ""), sec.first, sec.last)
-               if companies.ok and kind not in NOT_IN_COARSE else None)
+        name = sec.asset.get("name", "") or next((names[x.ticker] for x in reversed(sec.segments) if x.ticker in names), "")
+        kind = kind_of(sec.ticker, name)
+        ciks = (companies.match([x.ticker for x in sec.segments], name, sec.first, sec.last)
+                if companies.ok and kind not in NOT_IN_COARSE else [])
+        cik = ciks[0] if ciks else None
         sec_rows.append([sec.permtick, the_sid, ";".join(s.ticker for s in sec.segments), sec.first, sec.last,
-                         "yes" if sec.active else "no", sec.asset.get("exchange", ""), kind, sec.asset.get("name", ""),
+                         "yes" if sec.active else "no", sec.asset.get("exchange", ""), kind, name,
                          cik or ""])
         if kind in NOT_IN_COARSE:
             continue
         cap["securities_matched"] += cik is not None
         cap["active_matched"] += cik is not None and sec.active
-        series = companies.series.get(cik) if cik else None
+        series = [companies.series[c] for c in ciks]
+        dates = [d for d, _, _, _ in life]
+
+        def close_on(day, life=life, dates=dates):
+            i = bisect.bisect_right(dates, day) - 1
+            return life[max(i, 0)][2] if life else None
         factor = factors_on(rows)
         for d, t, c, v in life:
             year = d[:4]
@@ -639,7 +654,7 @@ def build(root: Path) -> dict:
                 uhandles[year] = open(universe_stage / f"{year}.csv", "w", encoding="utf-8")
             pf, sf = factor(d)
             handles[year].write(f"{d},{the_sid},{t},{_fmt(c)},{v},{round(c * v)},False,{pf},{sf}\n")
-            shares = shares_on(series, factor, d) if series else 0
+            shares = shares_on(series, factor, d, close_on) if series else 0
             uhandles[year].write(f"{d},{the_sid},{t},{_fmt(c)},{v},{round(c * v)},{round(c * shares)},{shares},{cik or ''}\n")
             cap["rows"] += 1
             cap["dollar_volume"] += c * v
