@@ -98,8 +98,23 @@ downloading again:
 
 Bars are requested with `adjustment=raw` (LEAN adjusts with the factor files), `feed=sip` (all
 US exchanges) and `asof=-`: each ticker exactly as it traded, without Alpaca mapping old tickers
-to today's names. Which tickers: listed active assets (not OTC), every inactive asset, and the
-old ticker of every rename (FB, which is no longer an asset).
+to today's names. Which tickers: listed active assets (not OTC), every inactive asset, every
+ticker a corporate action names (the acquired company of a merger, a rename's old ticker, a
+spin-off's source, ...), and the tickers in `extra-symbols.txt`.
+
+Alpaca's asset list is not a list of every US stock: a delisted stock stays in it only under a
+placeholder symbol (a CUSIP such as `003CVR016`), its ticker gone. The corporate actions name most
+delisted tickers; for the rest, add a list you have:
+
+```bash
+usa-lean --root ~/usa-data add-symbols ~/usa-data/reports/quotemedia-missing.csv   # or any ticker list
+usa-lean --root ~/usa-data bars
+```
+
+`add-symbols` takes one ticker a line, or a CSV with a `ticker` or `symbol` column (QuoteMedia's
+`BRK_B` is read as `BRK.B`; its preferred shares, warrants and units are left out). Whenever the
+list grows, `bars` fetches the new tickers for every month already on disk (`bars/symbols.txt`
+holds the tickers those months were asked for), then the build picks them up.
 
 ## Build rules
 
@@ -183,7 +198,8 @@ its newer ticker). A month is compared only when both sources' raw closes agree 
 ends, so a reused ticker meaning another company there is counted apart, not as an error. It also
 lists QuoteMedia tickers trading on a checkpoint with no security here. `reports/quotemedia-pairs.csv`
 has every month off by more than 2% with both sources' splits and dividends in it, and
-`reports/quotemedia-missing.csv` the missing tickers. Nothing is changed in the build.
+`reports/quotemedia-missing.csv` the missing tickers (to download them: `add-symbols`, above).
+Nothing is changed in the build.
 
 ## Tests
 

@@ -19,6 +19,7 @@ BARS = {  # symbol -> [(YYYY-MM-DD, close)]
     "AAA": [("2016-01-04", 10.0), ("2016-01-05", 10.5), ("2016-02-01", 11.0)],
     "BBB": [("2016-01-04", 20.0), ("2016-02-01", 21.0)],
     "OLD": [("2016-01-05", 5.0)],
+    "DLST": [("2016-01-04", 7.0), ("2016-01-05", 7.1)],    # delisted: in no asset list
 }
 ASSETS = {
     "active": [{"symbol": "AAA", "exchange": "NASDAQ", "name": "AAA Inc"},
@@ -151,6 +152,32 @@ class AlpacaTest(unittest.TestCase):
         # bars of a month are asked up to the last complete day only
         feb = [q for p, q in FakeAlpaca.state["calls"] if p == "/v2/stocks/bars" and q["start"] == "2016-02-01"]
         self.assertTrue(all(q["end"] == "2016-02-20" for q in feb))
+
+    def test_tickers_added_later_are_fetched_for_months_on_disk(self):
+        alpaca.scrape_assets(self.client, self.root, today=dt.date(2016, 2, 20))
+        last_day = dt.date(2016, 3, 20)
+        alpaca.scrape_bars(self.client, self.root, last_day=last_day)
+        jan = alpaca.bars_path(self.root, "201601")
+        self.assertNotIn("DLST", {r["symbol"] for r in alpaca.read_bars(jan)})
+        # QuoteMedia's ticker list: DLST is new; its preferred share and BRK_B's spelling
+        qm = self.root / "QUOTEMEDIA_TICKERS.csv"
+        qm.write_text("ticker,exchange,company_name\nDLST,NYSE,Delisted Inc\nDLST_P_A,NYSE,Pref\nBRK_B,NYSE,B\n")
+        self.assertEqual(alpaca.add_symbols(self.root, qm), 2)
+        self.assertEqual(alpaca.extra_symbols_path(self.root).read_text().split(), ["BRK.B", "DLST"])
+        for _ in range(2):      # again, as after an interrupted run: no duplicate rows
+            alpaca.fetched_path(self.root).unlink(missing_ok=True) if _ else None
+            stats = alpaca.scrape_bars(self.client, self.root, last_day=last_day)
+            rows = alpaca.read_bars(jan)
+            self.assertEqual([r["date"] for r in rows if r["symbol"] == "DLST"], ["20160104", "20160105"])
+        self.assertEqual(len([r for r in rows if r["symbol"] == "AAA"]), 2)      # the rest kept
+        self.assertIn("DLST", alpaca.fetched_path(self.root).read_text().split())
+        stats = alpaca.scrape_bars(self.client, self.root, last_day=last_day)
+        self.assertEqual((stats["new_symbols"], stats["added_to"]), (0, 0))
+
+    def test_tickers_from_corporate_actions(self):
+        path = alpaca.actions_path(self.root, "201601")
+        alpaca.write_json(path, {"cash_mergers": [{"id": "m1", "acquirer_symbol": "BIG", "acquiree_symbol": "SMOL"}]})
+        self.assertEqual(alpaca.action_symbols(self.root), {"BIG", "SMOL"})
 
     def test_check_reports_each_assumption(self):
         results = alpaca.check(self.client)

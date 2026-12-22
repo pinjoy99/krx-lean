@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.52 — 2026-12-22
+
+- **US: delisted stocks were missing.** Alpaca's asset list keeps a delisted stock only under a
+  placeholder symbol (a CUSIP), so the download never asked for its ticker: about 6,700 tickers
+  QuoteMedia has since 2016 (AES, AvalonBay, American Woodmark, ...) had no bars at all. Now
+  every ticker named in a corporate action (the acquired company of a merger, a spin-off's
+  source, ...) is downloaded too, and `usa-lean add-symbols FILE` adds a list of your own (such
+  as `reports/quotemedia-missing.csv`). When the list grows, `bars` (and `all`) fetch the new
+  tickers for every month already on disk; `bars/symbols.txt` records what was asked.
+
 ## 0.0.51 — 2026-12-22
 
 - A split made together with a rename (KTRA → HURA 1-for-35, FIXX → QTTB, INPX → XTIA) was

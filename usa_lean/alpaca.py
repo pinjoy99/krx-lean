@@ -255,10 +255,10 @@ def scrape_actions(client: AlpacaClient, root: Path, start: str | None = None, e
     return stats
 
 
-def symbols_to_fetch(root: Path) -> list[str]:
-    """Every ticker to ask for: listed active assets, all inactive ones (a delisted stock is often
-    moved to OTC before Alpaca marks it inactive), and the old tickers of renamed companies (FB),
-    which are no longer assets at all."""
+def listed_symbols(root: Path) -> set[str]:
+    """Tickers from Alpaca's asset list: listed active assets, all inactive ones (a delisted stock
+    is often moved to OTC before Alpaca marks it inactive), and renamed tickers (FB). Before 0.0.52
+    this was the whole download list (see ``symbols_to_fetch``)."""
     assets = latest_assets(root)
     if assets is None:
         raise SystemExit("no asset list yet: run `usa-lean assets` first")
@@ -268,8 +268,74 @@ def symbols_to_fetch(root: Path) -> list[str]:
         for r in read_json(path).get("name_changes", []):
             if r.get("old_symbol"):
                 out.add(r["old_symbol"])
+    return out
+
+
+def action_symbols(root: Path) -> set[str]:
+    """Every ticker any corporate action names: the acquired company of a merger, a spin-off's
+    source, a removed worthless stock, ... Alpaca's asset list keeps a delisted stock only under a
+    placeholder symbol (a CUSIP), so these are where most delisted tickers come from."""
+    out: set[str] = set()
+    for path in (root / "raw" / "alpaca" / "actions").glob("*/*.json.gz"):
+        for records in read_json(path).values():
+            for r in records:
+                out.update(v for k, v in r.items() if k.endswith("symbol") and isinstance(v, str))
+    return out
+
+
+def extra_symbols_path(root: Path) -> Path:
+    return root / "raw" / "alpaca" / "extra-symbols.txt"
+
+
+def add_symbols(root: Path, source: Path) -> int:
+    """Add tickers from a file to the download list (``extra-symbols.txt``): one per line, or a
+    CSV with a ``ticker`` or ``symbol`` column (QuoteMedia's ticker list, or the
+    ``reports/quotemedia-missing.csv`` of ``compare-quotemedia``). QuoteMedia's BRK_B is written
+    BRK.B; its preferred shares, warrants and units (AHT_P_D, ..._WS, ..._U) are left out. Returns
+    the number of new tickers."""
+    lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
+    head = [h.strip().lower() for h in lines[0].split(",")] if lines else []
+    col = next((head.index(c) for c in ("ticker", "symbol") if c in head), None)
+    rows = [l.split(",") for l in (lines[1:] if col is not None else lines)]
+    found = set()
+    for r in rows:
+        t = r[col if col is not None else 0].strip().strip('"').upper()
+        if "_P" in t or t.endswith(("_W", "_WS", "_U", "_R", "_RT")):
+            continue
+        t = t.replace("_", ".")
+        if TICKER.fullmatch(t):
+            found.add(t)
+    path = extra_symbols_path(root)
+    known = set(path.read_text(encoding="utf-8").split()) if path.exists() else set()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{t}\n" for t in sorted(known | found)), encoding="utf-8")
+    return len(found - known)
+
+
+def symbols_to_fetch(root: Path) -> list[str]:
+    """Every ticker to ask for: the asset list's, every ticker a corporate action names, and the
+    extra ones added with ``usa-lean add-symbols``; less the ones Alpaca refused before."""
+    out = listed_symbols(root) | action_symbols(root)
+    if extra_symbols_path(root).exists():
+        out |= set(extra_symbols_path(root).read_text(encoding="utf-8").split())
     rejected = set(rejected_path(root).read_text(encoding="utf-8").split()) if rejected_path(root).exists() else set()
     return sorted(s for s in out if s and TICKER.fullmatch(s) and s not in rejected)
+
+
+def fetched_path(root: Path) -> Path:
+    """The tickers every month file on disk was asked for, one per line."""
+    return root / "raw" / "alpaca" / "bars" / "symbols.txt"
+
+
+def read_bars(path: Path) -> list[dict]:
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def _save_rejected(client: "AlpacaClient", root: Path) -> None:
+    if client.rejected:
+        known = set(rejected_path(root).read_text(encoding="utf-8").split()) if rejected_path(root).exists() else set()
+        rejected_path(root).write_text("".join(f"{s}\n" for s in sorted(known | client.rejected)), encoding="utf-8")
 
 
 def rejected_path(root: Path) -> Path:
@@ -279,32 +345,51 @@ def rejected_path(root: Path) -> Path:
 
 def scrape_bars(client: AlpacaClient, root: Path, symbols: list[str] | None = None, start: str | None = None,
                 end: str | None = None, force: bool = False, last_day: dt.date | None = None) -> dict:
-    """Fetch each month in [start, end] (YYYYMM) not on disk yet, plus recent months again."""
+    """Fetch each month in [start, end] (YYYYMM) not on disk yet, plus recent months again; and in
+    months on disk, the tickers added to the list since they were fetched (``fetched_path``)."""
     last_day = last_day or last_complete_day()
+    tracked = symbols is None
     symbols = symbols if symbols is not None else symbols_to_fetch(root)
+    new: list[str] = []
+    if tracked:
+        done = (set(fetched_path(root).read_text(encoding="utf-8").split()) if fetched_path(root).exists()
+                else listed_symbols(root))        # what months fetched before 0.0.52 were asked for
+        new = [s for s in symbols if s not in done]
     recent = (last_day - dt.timedelta(days=RECENT_DAYS)).strftime("%Y%m")
-    stats = {"fetched": 0, "skipped": 0, "bars": 0, "symbols": len(symbols)}
+    stats = {"fetched": 0, "skipped": 0, "bars": 0, "symbols": len(symbols), "new_symbols": len(new), "added_to": 0}
     try:   # one request that must work: if Alpaca rejects it, stop instead of skipping every symbol
         client._bars(["SPY"], "2016-01-04", "2016-01-08")
     except BadRequest as e:
         raise AlpacaError(f"Alpaca rejected a daily bars request for SPY ({e}): run `usa-lean check`") from e
     for month in months(max(start or FIRST_MONTH, FIRST_MONTH), end or last_day.strftime("%Y%m")):
         path = bars_path(root, month)
-        if path.exists() and not force and month < recent:
-            stats["skipped"] += 1
-            continue
         first, last = month_range(month, last_day)
+        if path.exists() and not force and month < recent:
+            if not new:
+                stats["skipped"] += 1
+                continue
+            added: list[dict] = []
+            for i in range(0, len(new), BATCH):
+                added += client.bars(new[i:i + BATCH], first, last)
+            asked = set(new)        # rows of these from an interrupted earlier run are replaced
+            write_bars(path, [r for r in read_bars(path) if r["symbol"] not in asked] + added)
+            _save_rejected(client, root)
+            stats["added_to"] += 1
+            stats["bars"] += len(added)
+            log.info("bars: %s: %d bars of %d tickers added", month, len(added), len({r["symbol"] for r in added}))
+            continue
         rows: list[dict] = []
         for i in range(0, len(symbols), BATCH):
             rows += client.bars(symbols[i:i + BATCH], first, last)
         write_bars(path, rows)
-        if client.rejected:
-            known = set(rejected_path(root).read_text(encoding="utf-8").split()) if rejected_path(root).exists() else set()
-            rejected_path(root).write_text("".join(f"{s}\n" for s in sorted(known | client.rejected)), encoding="utf-8")
+        _save_rejected(client, root)
         stats["fetched"] += 1
         stats["bars"] += len(rows)
         stats["rejected"] = len(client.rejected)
         log.info("bars: %s: %d bars, %d symbols", month, len(rows), len({r["symbol"] for r in rows}))
+    if tracked:
+        fetched_path(root).parent.mkdir(parents=True, exist_ok=True)
+        fetched_path(root).write_text("".join(f"{s}\n" for s in symbols), encoding="utf-8")
     log.info("bars: %s", stats)
     return stats
 
