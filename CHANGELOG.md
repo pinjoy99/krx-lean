@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.65 — 2026-12-23
+
+- **US strategies are plain QuantConnect code**: the same `main.py` (or `Main.cs`) runs in
+  QuantConnect's cloud and in klean. New US projects have no helper file (`usa_models.py`,
+  `UsaModels.cs`) any more; existing ones keep working.
+  - LEAN's own fundamentals (`f.market_cap`, `f.valuation_ratios.earning_yield`,
+    `f.financial_statements...`, `f.company_reference.company_id`) are filled from the SEC data by a
+    LEAN plugin klean builds and sets, in backtests, optimizations and notebooks.
+  - `set_benchmark("SPY")` works: `usa-lean hourly` (part of `klean update data`) downloads hourly
+    bars since 2016 for 37 common ETFs from Alpaca; `--add ARKK,SMH` for more. `klean doctor`
+    checks SPY's.
+  - `start_date` / `end_date` parameters replace the dates of a plain `set_start_date` /
+    `set_end_date` in US workspaces, and the GUI's forms list them.
+  - `top-market-cap` sells dropped companies together with its purchases, as `value` does; it sold
+    them a day earlier before.
+- A US workspace can also be a LEAN CLI folder (`lean init`): new US projects have the `config.json` the
+  LEAN CLI needs, so `lean cloud backtest NAME --push` runs them in the cloud, and `lean data download`
+  writes into the same `data/`. Setup: "One folder for klean and the LEAN CLI" in `9-usa-data.md`.
+- Docs: hourly data sources compared (Alpaca, Interactive Brokers, LEAN CLI) in `9-usa-data.md`.
+
 ## 0.0.64 — 2026-12-23
 
 - US `value` template: 0.0.63's rule against commodity and crypto trusts (no stockholders' equity)

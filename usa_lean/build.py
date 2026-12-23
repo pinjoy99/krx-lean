@@ -45,7 +45,7 @@ from pathlib import Path
 
 from krx_lean.factors import FAR_FUTURE, _fmt, write_rows
 from krx_lean.lean_extras import _zip_one
-from usa_lean import alpaca, demo, fundamentals, sec as edgar
+from usa_lean import alpaca, demo, fundamentals, hourly, sec as edgar
 
 log = logging.getLogger(__name__)
 
@@ -831,6 +831,7 @@ def build(root: Path) -> dict:
         shutil.copy(root / demo.MARKER, lean / demo.MARKER)
     shutil.rmtree(stage.parent, ignore_errors=True)
     zips.save()
+    hourly.build(root)              # the benchmark ETFs' hourly bars, from the daily files just written
     stats = {"tickers": len(tickers), "securities": len(secs), "active": sum(s.active for s in secs),
              "renames_joined": n_joined, "renames_reported": len(renames), "factor_files": len(keep_factor),
              "splits": split_use, "spin_offs": n_spin, "market_caps": _cap_stats(cap, companies.ok),

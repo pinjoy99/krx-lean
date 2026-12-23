@@ -19,7 +19,7 @@ import math
 import random
 from pathlib import Path
 
-from usa_lean import alpaca
+from usa_lean import alpaca, hourly
 
 MARKER = "SYNTHETIC-DEMO-DATA.txt"
 MARKER_TEXT = """SYNTHETIC DEMO DATA - NOT REAL MARKET DATA
@@ -199,6 +199,8 @@ def generate(root: Path) -> dict:
         last_close[ticker] = p
     for month, month_rows in rows.items():
         alpaca.write_bars(alpaca.bars_path(root, month), month_rows)
+
+    hourly.write_demo(root, "DEMOE", [r for month in sorted(rows) for r in rows[month] if r["symbol"] == "DEMOE"])
 
     actions: dict[str, dict[str, list]] = {}
 

@@ -9,11 +9,12 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from usa_lean import alpaca, cli
+from usa_lean import alpaca, cli, hourly
 
 BARS = {  # symbol -> [(YYYY-MM-DD, close)]
     "AAA": [("2016-01-04", 10.0), ("2016-01-05", 10.5), ("2016-02-01", 11.0)],
@@ -65,6 +66,12 @@ class FakeAlpaca(BaseHTTPRequestHandler):
                 return self._send(200, {"corporate_actions": {"name_changes": [{"id": "n1", "old_symbol": "OLD",
                                         "new_symbol": "AAA", "process_date": "2016-01-06"}]}, "next_page_token": None})
             return self._send(200, {"corporate_actions": {}, "next_page_token": None})
+        if url.path == "/v2/calendar":
+            return self._send(200, [{"date": d, "open": "09:30", "close": c, "settlement_date": d}
+                                    for d, c in st["calendar"] if q["start"] <= d <= q["end"]])
+        if url.path == "/v2/stocks/bars" and q["timeframe"] == "30Min":
+            rows = [b for b in st["half_hours"].get(q["symbols"], []) if q["start"] <= b["t"][:10] <= q["end"][:10]]
+            return self._send(200, {"bars": {q["symbols"]: rows} if rows else {}, "next_page_token": None})
         if url.path == "/v2/stocks/bars":
             symbols = q["symbols"].split(",")
             if st.get("reject_all") or "BAD SYMBOL" in symbols:
@@ -120,6 +127,41 @@ class AlpacaTest(unittest.TestCase):
             alpaca.scrape_bars(self.client, self.root, last_day=dt.date(2016, 2, 20))
         self.assertIn("usa-lean check", str(e.exception))
         self.assertEqual(len([p for p, _ in FakeAlpaca.state["calls"] if p == "/v2/stocks/bars"]), 1)
+
+    def test_hourly(self):
+        def bar(t, o, h, l, c, v):
+            return {"t": t, "o": o, "h": h, "l": l, "c": c, "v": v, "n": 1, "vw": o}
+        FakeAlpaca.state.update(calendar=[("2020-07-02", "16:00"), ("2020-11-27", "13:00")], half_hours={"SPY": [
+            bar("2020-07-02T13:00:00Z", 99, 99, 90, 99, 7),          # 09:00, before the open: left out
+            bar("2020-07-02T13:30:00Z", 100, 102, 99, 101, 10),      # 09:30 summer time
+            bar("2020-07-02T14:00:00Z", 101, 103, 101, 102, 20),     # 10:00
+            bar("2020-07-02T14:30:00Z", 102, 104, 100.5, 103, 30),   # 10:30, the same hour
+            bar("2020-07-02T19:30:00Z", 103, 105, 103, 104, 40),     # 15:30
+            bar("2020-07-02T20:00:00Z", 104, 109, 104, 104, 5),      # 16:00, after the close: left out
+            bar("2020-11-27T14:30:00Z", 110, 111, 109, 110, 50),     # 09:30 winter time
+            bar("2020-11-27T18:00:00Z", 111, 119, 111, 112, 5)]})    # 13:00 on an early-close day: left out
+        with mock.patch.object(hourly, "SYMBOLS", ("SPY", "NONE")):
+            stats = hourly.scrape(self.client, self.root, last_day=dt.date(2020, 11, 27))
+            self.assertEqual((stats["symbols"], stats["bars"], stats["none"]), (1, 6, ["NONE"]))
+            q = [q for p, q in FakeAlpaca.state["calls"] if p == "/v2/stocks/bars"][0]
+            self.assertEqual((q["adjustment"], q["feed"], q["asof"]), ("raw", "sip", "-"))
+            again = hourly.scrape(self.client, self.root, last_day=dt.date(2020, 11, 29))       # a Sunday
+            self.assertEqual((again["symbols"], again["up_to_date"]), (0, 1))
+        daily = self.root / "lean" / "equity" / "usa" / "daily"
+        daily.mkdir(parents=True)
+        with zipfile.ZipFile(daily / "spy.zip", "w") as z:          # official open and close
+            z.writestr("spy.csv", "20200702 00:00,1000500,1050000,990000,1041000,105\n"
+                                  "20201127 00:00,1100000,1110000,1090000,1105000,50\n")
+        self.assertEqual(hourly.build(self.root)["symbols"], 1)
+        with zipfile.ZipFile(daily.parent / "hour" / "spy.zip") as z:
+            self.assertEqual(z.namelist(), ["spy.csv"])
+            self.assertEqual(z.read("spy.csv").decode().splitlines(), [
+                "20200702 09:00,1000500,1020000,990000,1010000,10",
+                "20200702 10:00,1010000,1040000,1005000,1030000,50",
+                "20200702 15:00,1030000,1050000,1030000,1041000,40",
+                "20201127 09:00,1100000,1110000,1090000,1105000,50"])
+        self.assertEqual(hourly.add(self.root, ["spy", "arkk"]), ["ARKK"])
+        self.assertIn("ARKK", hourly.symbols(self.root))
 
     def test_wrong_keys(self):
         client = alpaca.AlpacaClient("key", "nope", min_interval=0, data_url=self.url, paper_url=self.url)

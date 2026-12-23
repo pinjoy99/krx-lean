@@ -60,8 +60,9 @@ One tool for both markets ("Option 3"): US data in its own pipeline, `usa_lean`,
    coarse universe files; synthetic demo; plain LEAN reads them (end-to-end test).
 2. Fundamentals from SEC EDGAR, point in time (from each filing's date).
    ✅ 0.0.54: shares outstanding and market caps in daily universe files (`usa_models.UsaUniverseData`,
-   like KRX's). Next: more fields (revenue, earnings, book value), then perhaps a C#
-   `fundamental-data-provider` so LEAN's own `Fundamental` objects answer them.
+   like KRX's). ✅ 0.0.61: revenue, earnings, cash flow, equity, assets. ✅ 0.0.65: a C#
+   `fundamental-data-provider`, so LEAN's own `Fundamental` objects answer them and US strategies
+   are plain QuantConnect code; hourly benchmark bars. Next, perhaps: SIC industry codes.
 3. History before 2016 from your own QuoteMedia files (Nasdaq Data Link), optional, with a
    warning that older failed companies are missing; an overlap check against Alpaca.
 4. ✅ 0.0.59: klean knows markets: a market per workspace (`klean init --market usa`), US

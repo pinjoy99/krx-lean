@@ -70,12 +70,23 @@ klean create-project UsValue --template value                     # the cheapest
 klean backtest UsValue --parameter metric book-to-price
 ```
 
-The templates (`buy-hold`, `top-market-cap`, `value`, `empty`; Python or C#) copy usa_lean's helpers next
-to the algorithm: `usa_models.py` or `UsaModels.cs` (`set_period`, the SPY benchmark
-`usa_benchmark` / `UsaModels.Benchmark`, market caps `usa_market_caps` / `UsaModels.MarketCaps`).
+The templates (`buy-hold`, `top-market-cap`, `value`, `empty`; Python or C#) are **plain QuantConnect
+code**, without helper files: the same `main.py` runs in QuantConnect's cloud and here. What makes
+that work here:
+
+| In the strategy | Here |
+|---|---|
+| `add_universe(self.select)`: `f.price`, `f.dollar_volume` | usa_lean's coarse files |
+| `f.market_cap`, `f.valuation_ratios...`, `f.financial_statements...`, `f.company_reference.company_id` | SEC filings, through klean's `fundamental-data-provider` (below) |
+| `set_benchmark("SPY")` | hourly bars of the usual benchmark ETFs (below) |
+| `set_start_date` / `set_end_date` | also changeable per run: `--parameter start_date 2020-01-01` (klean passes them to LEAN) |
+
+The numbers won't be identical in the cloud: QuantConnect's fundamentals come from Morningstar and
+its prices from another vendor. Projects made before 0.0.65 use `usa_models.py` / `UsaModels.cs`
+(`usa_market_caps`, `usa_benchmark`, `set_period`); they keep working here, not in the cloud
+(`klean status models` tells which have one).
 Fees are LEAN's default US model (Interactive Brokers' rates). `klean doctor`, `klean status data`,
-the research notebook (`klean research`) and the GUI show the US data; `klean status models` /
-`update models` keep the helpers current. Live paper trading (`klean live`) is KRX-only until
+the research notebook (`klean research`) and the GUI show the US data. Live paper trading (`klean live`) is KRX-only until
 Alpaca paper trading (phase 5).
 
 ## Market caps from SEC EDGAR
@@ -162,15 +173,27 @@ To check a company against its filings:
 usa-lean --root ~/usa-data fundamentals AAPL        # each value, its period, the day it became known
 ```
 
-In an algorithm, `usa_fundamentals(day)` (Python) or `UsaModels.Fundamentals(day)` (C#) reads them,
-for example for price to book or earnings yield:
+### Fundamentals in a strategy
 
-```python
-from usa_models import usa_fundamentals
-f = usa_fundamentals(coarse[0].time)       # {str(symbol.id): {"market_cap": ..., "revenue": ..., ...}}
-cheap = [sid for sid, x in f.items() if x["equity"] and x["equity"] > 0 and x["market_cap"] > 0
-         and x["market_cap"] / x["equity"] < 1.5]
-```
+klean's LEAN plugin (`klean/plugin/UsaFundamentalDataProvider.cs`) answers LEAN's own fundamentals
+API from these files, in backtests, optimizations and notebooks of a US workspace. A selection sees
+the values known on the trading day before, never later ones.
+
+| QuantConnect property | From |
+|---|---|
+| `f.market_cap`, `f.company_profile.shares_outstanding` | SEC share count x close |
+| `f.has_fundamental_data` | the security has a SEC company |
+| `f.company_reference.company_id`, `.cik` | the CIK (one for all share classes) |
+| `financial_statements.income_statement.total_revenue`, `.net_income` (`.twelve_months` or `.value`) | revenue, net income |
+| `financial_statements.cash_flow_statement.operating_cash_flow` | operating cash flow |
+| `financial_statements.balance_sheet.stockholders_equity`, `.total_assets` | the latest balance sheet |
+| `valuation_ratios.earning_yield`, `.book_value_yield`, `.cf_yield`, `.sales_yield` | the value / market cap |
+| `valuation_ratios.pe_ratio`, `.pb_ratio`, `.pcf_ratio`, `.ps_ratio` | the inverse; NaN if not positive |
+| `valuation_ratios.book_value_per_share`, `.cfo_per_share`, `.sales_per_share` | the value / shares |
+
+Everything else (sectors, growth, margins, ROE, ...) is missing here: NaN, 0 or `None`, as in LEAN
+when Morningstar has no value. Trusts that hold gold, silver or bitcoin (GLD, SLV, IBIT) file with
+SEC like companies, and their "net income" is the price gain: they get no fundamentals.
 
 The `value` template (`examples/python/usa_value/main.py`, `examples/UsaValueAlgorithm.cs`) is a
 complete strategy: every month, the 50 cheapest of the 500 largest companies, equal weight.
@@ -181,9 +204,7 @@ complete strategy: every month, the 50 cheapest of the 500 largest companies, eq
 | `holdings` | 50 | companies held |
 | `largest` | 500 | companies to choose from, by market cap |
 
-Companies with a negative value, or none, are left out. So are those that report
-neither equity nor revenue: gold, silver and bitcoin trusts (GLD, SLV, IBIT) file with SEC like
-companies, and their `net_income` is the metal's or coin's price gain. Partnerships (EPD, MPLX)
+Companies with a negative value, or none, are left out. Partnerships (EPD, MPLX)
 report partners' capital, not stockholders' equity: they have no `equity` here, so
 `book-to-price` can't pick them; the other metrics can. So are ratios no large company really has
 (earnings yield above 50%, book to price above 5, cash flow yield above 1, sales yield above 20):
@@ -191,24 +212,6 @@ there the share count is probably wrong (a company that counts only one of its s
 Smaller errors of that kind can still make a company look cheap, so look at what it holds (LEAN shows
 a holding under the ticker it had when bought: ANTM for today's ELV). There is
 no sector limit: `earnings-yield` and `book-to-price` often lean to banks and energy.
-
-In an algorithm, copy `examples/python/usa_models.py` next to `main.py`. Select with LEAN's own
-coarse universe (parsed in C#, fast) and read the market caps only on the days you rebalance:
-
-```python
-from usa_models import usa_benchmark, usa_market_caps
-self.set_benchmark(usa_benchmark("SPY"))       # set_benchmark("SPY") alone gets no data: see below
-self.add_universe(self.select)
-
-def select(self, coarse):
-    coarse = list(coarse)
-    caps = usa_market_caps(coarse[0].time)     # {str(symbol.id): (market_cap, shares, cik)}
-```
-
-`UsaUniverseData` (a custom universe of the same files) also works but sends every row of every
-day through Python: about 0.7 s a trading day, 27 minutes for 2017–2025, against seconds.
-`set_benchmark("SPY")` subscribes hourly data, which usa_lean doesn't have, so Alpha and Beta come
-out 0; `usa_benchmark` gives LEAN the adjusted daily close, known from the close on.
 
 `examples/python/usa_top_market_cap/main.py` holds the 20 largest companies, rebalanced monthly.
 
@@ -220,6 +223,75 @@ cap on each (as LEAN's Morningstar data does). Banks that file with bank regulat
 Republic, Signature) have none. The build log's `market_caps` tells how much of the
 trading has one (`dollar_volume_with_cap`).
 
+## Hourly bars for benchmarks
+
+`set_benchmark("SPY")` reads **hourly** bars in LEAN; without them Alpha and Beta come out 0.
+`usa-lean hourly` (part of `all`, so of `klean update data`) downloads them since 2016 for 37 common
+ETFs: the broad US market, styles, sectors, world, bonds and gold (`SYMBOLS` in
+`usa_lean/hourly.py`). For others:
+
+```bash
+usa-lean --root ~/usa-data hourly --add ARKK,SMH        # kept in ~/usa-data/hourly-symbols.txt
+klean install data --root ~/usa-data                    # in the workspace
+```
+
+They are made from Alpaca's 30-minute bars: its hourly bars mix the trades before the 09:30 open into
+the 09:00 bar. The format and hours are those of LEAN's own sample: the regular session, 09:00 to
+15:00 bars (to 12:00 on early closes), the day's first open and last close equal to the daily bar's.
+
+Other sources, compared:
+
+| Source | Since | Cost and needs | |
+|---|---|---|---|
+| **Alpaca API** (`usa-lean hourly`) | 2016 | free; the paper keys already set up | used here: all US exchanges, the same vendor as the daily bars |
+| LEAN CLI, `lean data download --data-provider-historical Alpaca` | 2016 | a paid QuantConnect tier and Docker | the same Alpaca data, but its hourly bars: pre-market trades in the 09:00 bar |
+| LEAN CLI, or TWS API, with Interactive Brokers | not documented for hourly bars | an IBKR account with market data subscriptions, and TWS or IB Gateway running; request pacing limits | worth it only for years before 2016 |
+| LEAN's sample `hour/spy.zip` | 1998 to 2021-03 | free | SPY and a few others, no updates |
+
+Hourly files you add to the workspace yourself are kept by `klean update data`, unless usa_lean builds
+the same ticker (its benchmark ETFs above); nothing updates them, so download again for newer days.
+
+## One folder for klean and the LEAN CLI
+
+The workspace's `data/` has LEAN's layout, so the LEAN CLI (a paid QuantConnect tier; Docker for its
+local commands) can work in the same folder. Two differences from what `lean init` makes: klean leaves
+out LEAN's sample data (other markets, minute bars), and adds `equity/usa/universe/`, the SEC market
+caps and fundamentals LEAN has no file for.
+
+A new workspace, starting from `lean init`:
+
+```bash
+mkdir ~/us && cd ~/us && lean init
+klean init . --market usa --lean ~/Lean --python-venv ~/.klean/py311
+klean install data --root ~/usa-data
+```
+
+An existing one needs only `lean.json` (`lean init` refuses a folder that already has `data/`):
+
+```bash
+mkdir ~/lean-init && cd ~/lean-init && lean init
+cp lean.json ~/usa-workspace/
+```
+
+Then, in the workspace:
+
+```bash
+klean create-project UsValue --template value
+klean backtest UsValue                         # here, with usa_lean's data
+lean cloud backtest UsValue --push             # the same main.py in QuantConnect's cloud
+lean data download --data-provider-historical Alpaca --data-type Trade --resolution Hour \
+  --security-type Equity --market USA --ticker ARKK,SMH --start 20160104     # asks for the Alpaca sign-in
+```
+
+- `"Interactive Brokers"` works in place of `Alpaca`, with your IBKR user name, account and password.
+- Backtest locally with `klean backtest`: `lean backtest` doesn't have klean's fundamentals plugin, so
+  `f.market_cap` is 0 there.
+- `klean install data` and `klean update data` replace `daily`, `map_files`, `factor_files` and
+  `fundamental/coarse` with usa_lean's and remove other files there (LEAN's samples, and *daily* bars
+  downloaded with the LEAN CLI). `hour`, `minute` and other folders are left alone.
+- Projects made before 0.0.65 have no `config.json`, which the LEAN CLI needs, and use
+  `usa_models.py`: create a new one.
+
 ## Raw files
 
 Under `<root>/raw/alpaca/`, kept exactly as Alpaca sends them, so the build can change without
@@ -229,6 +301,8 @@ downloading again:
 |---|---|
 | `assets/{YYYYMM}.json.gz` | every `us_equity` asset, active and inactive (rewritten on each run) |
 | `bars/{YYYY}/{YYYYMM}.csv.gz` | daily bars of every ticker that month: `symbol,date,open,high,low,close,volume,trades,vwap` |
+| `bars30/{SYMBOL}.csv.gz` | 30-minute bars of the benchmark ETFs, New York time: `date,time,open,high,low,close,volume` |
+| `calendar.json.gz` | the trading calendar, for early closes |
 | `actions/{YYYY}/{YYYYMM}.json.gz` | corporate actions that month, by type (`forward_splits`, `cash_dividends`, `name_changes`, …) |
 
 Bars are requested with `adjustment=raw` (LEAN adjusts with the factor files), `feed=sip` (all

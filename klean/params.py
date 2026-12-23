@@ -11,6 +11,7 @@ A default that can't be worked out is "" (the parameter is still listed).
 from __future__ import annotations
 
 import ast
+import datetime as dt
 import re
 from pathlib import Path
 
@@ -84,7 +85,19 @@ def _name(func: ast.AST) -> str:
     return func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
 
 
-def python_parameters(path: Path, project: Path) -> list[dict]:
+DATES = {"set_start_date": "start_date", "SetStartDate": "start_date",
+         "set_end_date": "end_date", "SetEndDate": "end_date"}
+
+
+def _date(parts: list) -> str:
+    """'2017-01-01' for the numbers of set_start_date(2017, 1, 1); "" for anything else."""
+    try:
+        return dt.date(*(int(str(p)) for p in parts)).isoformat() if len(parts) == 3 else ""
+    except (TypeError, ValueError):
+        return ""
+
+
+def python_parameters(path: Path, project: Path, dates: bool = False) -> list[dict]:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except (SyntaxError, UnicodeDecodeError, ValueError):
@@ -103,6 +116,9 @@ def python_parameters(path: Path, project: Path) -> list[dict]:
             wrapper = parents.get(node)                 # int(self.get_parameter(...)) -> int
             kind = _name(wrapper.func) if isinstance(wrapper, ast.Call) and _name(wrapper.func) in ("int", "float") else ""
             found.append((node.lineno, _entry(node.args[0].value, default, path, project, node.lineno, kind)))
+        elif dates and name in DATES:
+            found.append((node.lineno, _entry(DATES[name], _date([_literal(a, consts) for a in node.args]), path,
+                                              project, node.lineno, "date")))
         elif name in PERIOD:
             args = node.args[1:] if node.args else []      # set_period(self, start, end=None)
             start = _literal(args[0], consts) if args else None
@@ -116,6 +132,7 @@ def python_parameters(path: Path, project: Path) -> list[dict]:
 
 CS_GET = re.compile(r'\bGetParameter\s*\(\s*"((?:[^"\\]|\\.)+)"\s*(?:,\s*([^,()]+?|\w+\([^()]*\)))?\s*\)')
 CS_PERIOD = re.compile(r'\bSetPeriod\s*\(\s*this\s*,\s*"([^"]*)"(?:\s*,\s*"([^"]*)")?')
+CS_DATE = re.compile(r'\b(SetStartDate|SetEndDate)\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)')
 CS_LITERAL = re.compile(r'^(-?\d+(?:\.\d+)?)[mMdDfFlL]?$|^"((?:[^"\\]|\\.)*)"$')
 
 
@@ -131,7 +148,7 @@ def _cs_literal(text: str, source: str) -> str | None:
     return None
 
 
-def csharp_parameters(path: Path, project: Path) -> list[dict]:
+def csharp_parameters(path: Path, project: Path, dates: bool = False) -> list[dict]:
     try:
         source = path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
@@ -142,6 +159,9 @@ def csharp_parameters(path: Path, project: Path) -> list[dict]:
     for m in CS_GET.finditer(code):
         default = _cs_literal(m.group(2), code) if m.group(2) else None
         found.append((m.start(), _entry(m.group(1), default or "", path, project, line(m.start()))))
+    for m in CS_DATE.finditer(code) if dates else ():
+        found.append((m.start(), _entry(DATES[m.group(1)], _date(list(m.groups()[1:])), path, project,
+                                        line(m.start()), "date")))
     for m in CS_PERIOD.finditer(code):
         found.append((m.start(), _entry("start_date", m.group(1) or "", path, project, line(m.start()), "date")))
         found.append((m.start(), _entry("end_date", m.group(2) or "", path, project, line(m.start()), "date")))
@@ -150,15 +170,17 @@ def csharp_parameters(path: Path, project: Path) -> list[dict]:
 
 # ---------------------------------------------------------------- a project
 
-def find(project: Path) -> list[dict]:
+def find(project: Path, market: str = "") -> list[dict]:
     """Every parameter the project's strategy reads, the strategy file's first, each name once
-    (its first place)."""
+    (its first place). In US workspaces (``market``) that includes the period of a plain
+    set_start_date / set_end_date: klean passes those to LEAN (klean/plugin/KleanJobQueue.cs)."""
+    dates = projects.project_market(project, market) == "usa"
     main = projects.main_file(project)
     files = sorted((f for f in results.source_files(project) if f.name not in MODELS and f.suffix in (".py", ".cs")),
                    key=lambda f: (f != main, f.as_posix()))
     seen: dict[str, dict] = {}
     for f in files:
-        for e in (python_parameters if f.suffix == ".py" else csharp_parameters)(f, project):
+        for e in (python_parameters if f.suffix == ".py" else csharp_parameters)(f, project, dates):
             if e["name"] not in seen:
                 seen[e["name"]] = e
             elif not seen[e["name"]]["default"] and e["default"]:

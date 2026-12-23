@@ -884,7 +884,8 @@ def cmd_models(args) -> int:
     ws = Workspace.load(Path.cwd())
     if args.models_cmd == "status":
         rows = [[p.name, projects.language_of(p), projects.models_copy(p, ws.market)[0].name,
-                 projects.models_state(p, ws.market)] for p in projects.list_projects(ws)]
+                 projects.models_state(p, ws.market)] if projects.models_state(p, ws.market) != "not needed" else
+                [p.name, projects.language_of(p), "-", "not needed"] for p in projects.list_projects(ws)]
         print(results.format_table(["project", "language", "file", f"{ws.market_name} models"], rows)
               if rows else "no projects")
         if any(r[3] == "differs" for r in rows):
@@ -900,6 +901,9 @@ def cmd_models(args) -> int:
         before = projects.models_state(project, ws.market)
         backup = projects.update_models(project, ws.market)
         copy = projects.models_copy(project, ws.market)[0]
+        if before == "not needed":
+            print(f"{name}: plain QuantConnect code, no {copy.name} to update")
+            continue
         print(f"{name}: {copy.name} " + ("already current" if before == "current" else
               "updated" + (f" (previous copy kept as {backup.name})" if backup else "")))
     return 0

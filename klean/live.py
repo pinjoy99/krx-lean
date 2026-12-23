@@ -74,11 +74,11 @@ def ensure_plugin(ws: Workspace, log=print) -> Path:
     dll = plugin_path(ws)
     if plugin_current(ws):
         return dll
-    with locks.hold(PLUGIN_SRC / ".klean-plugin-build.lock", "building the KRX live plugin",
-                    on_wait=lambda h: log(f"klean: waiting for {locks.describe(h)} (building the live plugin)")):
+    with locks.hold(PLUGIN_SRC / ".klean-plugin-build.lock", "building klean's LEAN plugin",
+                    on_wait=lambda h: log(f"klean: waiting for {locks.describe(h)} (building klean's LEAN plugin)")):
         if plugin_current(ws):                       # built by another process meanwhile
             return dll
-        log(f"klean: building the KRX live plugin into {ws.launcher_dir}")
+        log(f"klean: building klean's LEAN plugin into {ws.launcher_dir}")
         out = Path(ws.root) / ".klean" / f"plugin-build-{os.getpid()}"
         try:
             run_command([dotnet(), "build", str(PLUGIN_SRC / "Krx.Lean.csproj"), "-c", "Release", "-nologo", "-v", "q",

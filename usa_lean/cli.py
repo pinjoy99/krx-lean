@@ -11,7 +11,7 @@ import requests
 import urllib3
 
 from krx_lean.client import redact
-from usa_lean import alpaca, build, demo, install, quotemedia, sec
+from usa_lean import alpaca, build, demo, hourly, install, quotemedia, sec
 
 
 def print_fundamentals(root: Path, ticker: str, last: int) -> int:
@@ -90,6 +90,10 @@ def _main(argv: list[str] | None = None) -> int:
             c.add_argument("--symbols", help="comma-separated tickers (default: every asset and renamed ticker)")
     sub.add_parser("all", help="assets, actions, bars (new months only), SEC shares (every two weeks, when "
                    "SEC_USER_AGENT is set) and build: the daily update")
+    ho = sub.add_parser("hourly", help="hourly bars of the usual benchmark ETFs (SPY, QQQ, sectors, bonds, ...) since "
+                        "2016, for set_benchmark: download new days and build")
+    ho.add_argument("--add", metavar="A,B", help="more tickers, kept in <root>/hourly-symbols.txt")
+    ho.add_argument("--force", action="store_true", help="download every day again")
     sub.add_parser("build", help="turn the raw files into LEAN data under <root>/lean/equity/usa")
     sub.add_parser("demo", help="SYNTHETIC demo data (made-up prices, no account) + build: for trying usa-lean and for tests")
     sc = sub.add_parser("sec", help="shares outstanding from SEC EDGAR, for market caps: downloads SEC's bulk "
@@ -163,5 +167,12 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "all":
         if os.environ.get("SEC_USER_AGENT"):      # market caps: refreshed every two weeks
             sec.scrape(root, max_age_days=14)
+    if args.cmd == "hourly" and args.add:
+        logging.info("hourly: added %s", ", ".join(hourly.add(root, args.add.split(","))) or "nothing new")
+    if args.cmd in ("hourly", "all"):
+        hourly.scrape(client, root, getattr(args, "force", False))
+    if args.cmd == "all":
         build.build(root)
+    if args.cmd == "hourly" and (root / "lean" / "equity" / "usa" / "daily").is_dir():
+        hourly.build(root)
     return 0

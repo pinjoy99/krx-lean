@@ -62,12 +62,28 @@ def strip_json_comments(text: str) -> str:
     return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
 
 
+USA_CONFIG = {"fundamental-data-provider": "QuantConnect.Krx.UsaFundamentalDataProvider",   # klean/plugin
+              "job-queue-handler": "QuantConnect.Krx.KleanJobQueue"}
+
+
+def market_config(ws: Workspace) -> dict[str, str]:
+    """LEAN settings of the workspace's market. US: klean's plugin fills LEAN's own fundamentals
+    (market cap, ratios) from the SEC data, and start_date / end_date parameters set the period
+    of a strategy that calls set_start_date like any QuantConnect one."""
+    if ws.market != "usa":
+        return {}
+    from klean.live import ensure_plugin
+    ensure_plugin(ws)
+    return USA_CONFIG
+
+
 def write_run_config(ws: Workspace, results_dir: Path, extra: dict[str, str]) -> Path:
     """LEAN's launcher config with ``extra`` keys on top, as ``<results>/config.json``."""
     base = ws.launcher_dir / "config.json"
     if not base.exists():
         raise KleanError(f"{base} not found: is lean_root a built LEAN clone?")
     cfg = json.loads(strip_json_comments(base.read_text(encoding="utf-8")))
+    cfg.update(market_config(ws))
     cfg["parameters"] = {}   # LEAN's sample values (ema-fast, intrinio-…); only --parameter values reach the algorithm
     for k, v in extra.items():
         cfg[k] = _value(v)

@@ -4,6 +4,7 @@ market's models (KRX, or usa_lean's US helpers) next to the algorithm and a star
 from __future__ import annotations
 
 import ast
+import json
 import re
 import shutil
 from pathlib import Path
@@ -29,7 +30,6 @@ MODELS = {"krx": (PY_MODELS, CS_MODELS), "usa": (USA_PY_MODELS, USA_CS_MODELS)}
 
 USA_PY_TEMPLATE = '''# region imports
 from AlgorithmImports import *
-from usa_models import set_period, usa_benchmark
 # endregion
 
 
@@ -38,9 +38,9 @@ class {cls}(QCAlgorithm):
     The ticker is the parameter "ticker" (default {ticker}{ticker_note})."""
 
     def initialize(self):
-        set_period(self, "2024-01-02")       # start_date / end_date parameters override it
+        self.set_start_date(2024, 1, 2)
         self.set_cash(100_000)
-        self.set_benchmark(usa_benchmark("{bench}"))
+        self.set_benchmark("{bench}")
         ticker = self.get_parameter("ticker", "{ticker}")
         self.stock = self.add_equity(ticker, Resolution.DAILY).symbol
 
@@ -51,7 +51,6 @@ class {cls}(QCAlgorithm):
 
 USA_PY_EMPTY = '''# region imports
 from AlgorithmImports import *
-from usa_models import set_period, usa_benchmark
 # endregion
 
 
@@ -59,9 +58,9 @@ class {cls}(QCAlgorithm):
     """US strategy (klean, empty template): period, cash and benchmark, no trading yet."""
 
     def initialize(self):
-        set_period(self, "2024-01-02")       # start_date / end_date parameters override it
+        self.set_start_date(2024, 1, 2)
         self.set_cash(100_000)
-        self.set_benchmark(usa_benchmark("{bench}"))
+        self.set_benchmark("{bench}")
 
     def on_data(self, data: Slice):
         pass
@@ -79,9 +78,9 @@ namespace QuantConnect.Algorithm.CSharp
 
         public override void Initialize()
         {{
-            UsaModels.SetPeriod(this, "2024-01-02");   // start_date / end_date parameters override it
+            SetStartDate(2024, 1, 2);
             SetCash(100_000);
-            SetBenchmark(UsaModels.Benchmark("{bench}"));
+            SetBenchmark("{bench}");
             _stock = AddEquity(GetParameter("ticker", "{ticker}"), Resolution.Daily).Symbol;
         }}
 
@@ -102,9 +101,9 @@ namespace QuantConnect.Algorithm.CSharp
     {{
         public override void Initialize()
         {{
-            UsaModels.SetPeriod(this, "2024-01-02");   // start_date / end_date parameters override it
+            SetStartDate(2024, 1, 2);
             SetCash(100_000);
-            SetBenchmark(UsaModels.Benchmark("{bench}"));
+            SetBenchmark("{bench}");
         }}
 
         public override void OnData(Slice slice)
@@ -304,25 +303,27 @@ def create(ws: Workspace, name: str, language: str, template: str = "buy-hold") 
 
 
 def _create_usa(ws: Workspace, project: Path, cls: str, language: str, template: str) -> Path:
+    """Plain QuantConnect code, without helper files: main.py runs on QuantConnect's cloud too."""
     demo = (ws.equity / "SYNTHETIC-DEMO-DATA.txt").exists()
     bench = "DEMOE" if demo else "SPY"          # the demo has no SPY: its made-up total market ETF
     fmt = {"cls": cls, "bench": bench, "ticker": "DEMO1" if demo else "SPY",
            "ticker_note": ", a SYNTHETIC demo stock" if demo else ", the S&P 500 ETF"}
-    py_models, cs_models = MODELS["usa"]
     project.mkdir(parents=True)
     if language == "python":
         main = {"buy-hold": USA_PY_TEMPLATE.format(**fmt), "empty": USA_PY_EMPTY.format(**fmt),
                 "top-market-cap": USA_PY_TOP_MARKET_CAP.read_text(encoding="utf-8"),
                 "value": USA_PY_VALUE.read_text(encoding="utf-8")}[template]
-        (project / "main.py").write_text(main.replace('"benchmark", "SPY"', f'"benchmark", "{bench}"'), encoding="utf-8")
-        shutil.copy(py_models, project / py_models.name)
+        (project / "main.py").write_text(main.replace('set_benchmark("SPY")', f'set_benchmark("{bench}")'), encoding="utf-8")
     else:
         main = {"buy-hold": USA_CS_TEMPLATE.format(**fmt), "empty": USA_CS_EMPTY.format(**fmt),
                 "top-market-cap": USA_CS_TOP_MARKET_CAP.read_text(encoding="utf-8"),
                 "value": USA_CS_VALUE.read_text(encoding="utf-8")}[template]
-        (project / "Main.cs").write_text(main.replace('"benchmark", "SPY"', f'"benchmark", "{bench}"'), encoding="utf-8")
-        shutil.copy(cs_models, project / cs_models.name)
+        (project / "Main.cs").write_text(main.replace('SetBenchmark("SPY")', f'SetBenchmark("{bench}")'), encoding="utf-8")
         (project / f"{cls}.csproj").write_text(CSPROJ_TEMPLATE.format(lean_bin=ws.launcher_dir), encoding="utf-8")
+    # what `lean create-project` writes: with it `lean cloud backtest NAME --push` accepts the project
+    (project / "config.json").write_text(json.dumps({
+        "algorithm-language": "Python" if language == "python" else "CSharp", "parameters": {},
+        "description": ""}, indent=4) + "\n", encoding="utf-8")
     from klean import research
     research.ensure_notebook(ws, project)
     return project
@@ -380,10 +381,10 @@ def models_copy(project: Path, market: str = "") -> tuple[Path, Path]:
 
 def models_state(project: Path, market: str = "") -> str:
     """"current", "differs" (krx-lean's models changed since the project was created, or the
-    copy was edited) or "missing"."""
+    copy was edited), "missing", or "not needed" (a US project: plain QuantConnect code)."""
     copy, source = models_copy(project, market)
-    if not copy.exists():
-        return "missing"
+    if not copy.exists():       # US projects need none since 0.0.65 (older ones have usa_models)
+        return "not needed" if project_market(project, market) == "usa" else "missing"
     return "current" if copy.read_bytes() == source.read_bytes() else "differs"
 
 
@@ -391,7 +392,7 @@ def update_models(project: Path, market: str = "") -> Path | None:
     """Replace the project's copy with krx-lean's current models; the old copy is kept as
     ``<name>.bak``. Returns the backup path, or None if the copy was already current."""
     copy, source = models_copy(project, market)
-    if models_state(project, market) == "current":
+    if models_state(project, market) in ("current", "not needed"):
         return None
     backup = None
     if copy.exists():
@@ -405,6 +406,8 @@ def models_row(ws: Workspace) -> tuple[str, bool, str]:
     """A `klean doctor` line: projects whose copy of the KRX models isn't krx-lean's current one.
     Informational (old tax/tick rules, or your own edits): it never fails the check."""
     stale = [p.name for p in list_projects(ws) if models_state(p, ws.market) == "differs"]
+    if ws.market == "usa" and all(models_state(p, ws.market) == "not needed" for p in list_projects(ws)):
+        return (f"{ws.market_name} models in projects", True, "not needed (plain QuantConnect code)")
     if not stale:
         return (f"{ws.market_name} models in projects", True, "all current")
     return (f"{ws.market_name} models in projects", True, f"note: {', '.join(stale)} differ from krx-lean's current models "

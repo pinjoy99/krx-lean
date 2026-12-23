@@ -32,7 +32,7 @@ import urllib.request
 from pathlib import Path
 
 from klean import projects, results
-from klean.backtest import python_env
+from klean.backtest import market_config, python_env
 from klean.workspace import KleanError, Workspace, dotnet, git_commit, run, venv_python
 
 # JupyterLab and clr-loader as in LEAN's DockerfileLeanFoundation / DockerfileJupyter at the tested
@@ -89,6 +89,7 @@ def prepare(ws: Workspace) -> dict[str, str]:
         # LEAN's trace lines go to <workspace>/.klean/research/log.txt instead of every cell's output
         "log-handler": "QuantConnect.Logging.FileLogHandler",
         "object-store-root": f"{ws.root / 'storage'}",      # one object store per workspace, like the LEAN CLI
+        **{k: v for k, v in market_config(ws).items() if k == "fundamental-data-provider"},
         **ws.lean_config}, indent=2) + "\n", encoding="utf-8")
     banner = f"*** {results.DEMO_BANNER} ***" if results.is_demo_data(ws) else ""
     (startup / STARTUP).write_text(STARTUP_TEMPLATE.format(
@@ -174,7 +175,7 @@ def usa_notebook_template(demo: bool) -> dict:
         ("markdown", "# Research\n\n"
          + ("**SYNTHETIC DEMO DATA: made-up prices, not real market data.**\n\n" if demo else "")
          + "LEAN is already loaded in this notebook (by `klean research`): `QuantBook` gives history from "
-           "the workspace's US data (usa_lean), and `usa_models.py` from this project is importable.\n\n"
+           "the workspace's US data (usa_lean), and fundamentals are LEAN's own (`qb.universe_history`).\n\n"
            "Note: `from AlgorithmImports import *` (done for you) replaces Python's `time` module with "
            "`datetime.time`; use `import time as time_module` if you need it."),
         ("code", "qb = QuantBook()\n"
@@ -186,15 +187,16 @@ def usa_notebook_template(demo: bool) -> dict:
         ("markdown", f"## {ticker} against {bench}\n\nPrices are adjusted for splits and dividends (LEAN's "
                      "default); add `data_normalization_mode=DataNormalizationMode.RAW` for exchange prices."),
         ("code", "(close / close.iloc[0]).plot(figsize=(10, 4), title=\"growth of 1 dollar\");"),
-        ("markdown", "## Market caps\n\nOne file a trading day: close x SEC shares outstanding "
-                     "(`usa_market_caps` in `usa_models.py`; 0 for ETFs and funds)."),
+        ("markdown", "## Market caps\n\nMarket cap = close x SEC shares outstanding (0 for ETFs and funds); "
+                     "`f.valuation_ratios`, `f.financial_statements` ... work as in a strategy."),
         ("code", "import pandas as pd\n"
-                 "from usa_models import usa_market_caps\n"
                  "day = close.index[-1]\n"
-                 "caps = usa_market_caps(day)\n"
-                 "top = sorted(caps.items(), key=lambda kv: kv[1][0], reverse=True)[:10]\n"
-                 "pd.DataFrame([(sid.split()[0], cap / 1e9) for sid, (cap, _, _) in top],\n"
-                 "             columns=[\"ticker at listing\", \"market cap, $bn\"])"),
+                 "universe = qb.add_universe(lambda fundamental: [f.symbol for f in fundamental])\n"
+                 "days = qb.universe_history(universe, day - timedelta(5), day + timedelta(1))\n"
+                 "known = [f for f in list(days)[-1] if f.market_cap > 0]\n"
+                 "top = sorted(known, key=lambda f: f.market_cap, reverse=True)[:10]\n"
+                 "pd.DataFrame([(f.symbol.value, f.market_cap / 1e9, f.valuation_ratios.pe_ratio) for f in top],\n"
+                 "             columns=[\"ticker\", \"market cap, $bn\", \"P/E\"])"),
     ]
     nb = notebook_template(demo)
     nb["cells"] = [{"cell_type": t, "id": f"klean-{i}", "metadata": {}, "source": src,

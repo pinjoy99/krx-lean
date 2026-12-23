@@ -306,7 +306,7 @@ grep -q "US OK" UsPy/backtests/*/log.txt || fail "the US demo backtest didn't re
 grep -q '\$' us.txt || fail "no US dollar amounts in the US backtest"
 echo "US demo: rename, split, dividends, delisting and coarse universe all seen by plain LEAN"
 
-step "US market caps (usa_models.UsaUniverseData): SEC shares x close, split-adjusted, the old DEMO5 by name"
+step "US market caps (usa_models.UsaUniverseData, older projects): SEC shares x close, split-adjusted, the old DEMO5 by name"
 mkdir -p UsCap
 cp "$REPO/examples/python/usa_models.py" UsCap/
 cat > UsCap/main.py <<'PY'
@@ -362,6 +362,7 @@ cd "$UWS"
 klean install data --demo >usdemo.txt 2>&1 || { cat usdemo.txt; fail "klean install data --demo (US)"; }
 grep -q "synthetic US demo data installed" usdemo.txt || fail "no US demo summary"
 klean doctor >doctor.txt || { cat doctor.txt; fail "klean doctor in a US workspace"; }
+grep -q "OK  DEMOE hourly" doctor.txt || fail "no hourly benchmark data"
 grep -q "DEMOE (benchmark)" doctor.txt || fail "doctor doesn't check the US benchmark"
 ! grep -q "KOSPI" doctor.txt || fail "doctor checks KRX data in a US workspace"
 klean status data | grep -q "with a market cap" || fail "US data status"
@@ -382,6 +383,56 @@ for t in Value Top; do
   [ -n "$py_end" ] && [ "$py_end" = "$cs_end" ] || fail "US $t template: Python '$py_end' and C# '$cs_end' differ"
   [ "$py_end" != "END value=100,000" ] || fail "US $t template: no trades"
 done
+[ ! -e ValuePy/usa_models.py ] && [ ! -e ValueCs/UsaModels.cs ] || fail "a US project has a helper file"
+for p in ValuePy ValueCs; do                # the period of a plain set_start_date, changed by parameters
+  klean backtest $p --parameter start_date 2020-01-01 --parameter end_date 2020-12-31 >$p.period.txt 2>&1 || { tail -30 $p.period.txt; fail "$p with a period"; }
+  grep -rqh "2021-01-01 00:00:00 END value" $p/backtests || fail "$p: end_date didn't end the backtest"
+done
+mkdir Probe
+cat > Probe/main.py <<'PY'
+from AlgorithmImports import *
+import csv, io, zipfile
+class Probe(QCAlgorithm):
+    """LEAN's fundamentals must be exactly the universe file of the trading day before, never later."""
+    def initialize(self):
+        self.set_start_date(2018, 12, 20); self.set_end_date(2019, 3, 1)
+        self.universe_settings.resolution = Resolution.DAILY
+        self.checked = self.bad = 0
+        self.add_universe(self.select)
+        self.add_equity("DEMO1", Resolution.DAILY)
+    def rows(self, day):
+        z = zipfile.ZipFile(f"{Globals.data_folder}/equity/usa/universe/{day:%Y%m%d}.zip")
+        return {r["sid"]: r for r in csv.DictReader(io.StringIO(z.read(z.namelist()[0]).decode()))}
+    def select(self, fundamental):
+        fundamental = list(fundamental)
+        day = fundamental[0].time
+        if not day < self.time: self.bad += 1
+        rows = self.rows(day)
+        for f in fundamental:
+            r = rows[str(f.symbol.id)]
+            num = lambda k: float(r[k]) if r[k] else float("nan")
+            cap = num("market_cap")
+            v, s = f.valuation_ratios, f.financial_statements
+            got = [f.market_cap, s.income_statement.total_revenue.twelve_months, s.income_statement.net_income.value,
+                   s.balance_sheet.stockholders_equity.value, s.balance_sheet.total_assets.value,
+                   s.cash_flow_statement.operating_cash_flow.twelve_months, v.earning_yield * (cap or 1), v.pb_ratio * num("equity"),
+                   f.company_profile.shares_outstanding, float(f.price)]
+            want = [cap, num("revenue"), num("net_income"), num("equity"), num("assets"), num("operating_cash_flow"),
+                    num("net_income"), cap if num("equity") > 0 else float("nan"), num("shares"), num("close")]
+            if r["cik"] and f.company_reference.company_id != r["cik"] or f.has_fundamental_data != bool(r["cik"]): self.bad += 1
+            for i, (g, w) in enumerate(zip(got, want)):
+                self.checked += 1
+                same = (g != g and w != w) or abs(g - w) <= 1e-6 * max(1, abs(w)) or (g != g or g == 0) and not r["cik"]
+                if not same: self.bad += 1; self.debug(f"BAD {day} {f.symbol} {i} {g} {w}")
+        return Universe.UNCHANGED
+    def on_data(self, data):
+        if self.time.day == 15: self.log(f"AT {self.time} cap {self.securities['DEMO1'].fundamentals.market_cap}")
+    def on_end_of_algorithm(self): self.log(f"PROBE checked={self.checked} bad={self.bad}")
+PY
+klean backtest Probe >probe.txt 2>&1 || { tail -30 probe.txt; fail "the fundamentals probe"; }
+grep -rqh "PROBE checked=[1-9][0-9]* bad=0" Probe/backtests || { grep -rh "BAD\|PROBE" Probe/backtests | head; fail "LEAN's fundamentals differ from the universe files"; }
+klean research ValuePy --execute >nb.txt 2>&1 || { tail -30 nb.txt; fail "the US research notebook"; }
+echo "US fundamentals: LEAN's own objects equal the universe files, never a later day's"
 klean live status >live.txt 2>&1 && fail "live trading allowed in a US workspace"
 grep -q "KRX-only" live.txt || fail "no KRX-only message from klean live"
 echo "US workspace: templates run in Python and C# (same result: $py_end), benchmark loaded"

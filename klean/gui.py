@@ -163,7 +163,7 @@ def api_project(ws: Workspace, q: dict) -> dict:
                    and f.relative_to(p).parts[0] not in results.OUTPUT_DIRS
                    and not any(part.startswith(".") for part in f.relative_to(p).parts[:-1]))
     from klean import params
-    return {"name": p.name, "language": lang, "files": files, "parameters": params.find(p),
+    return {"name": p.name, "language": lang, "files": files, "parameters": params.find(p, ws.market),
             "runs": [run_row(r) for r in reversed(results.runs(p))],
             "optimizations": [opt_row(o) for o in reversed(optimizations(p))]}
 

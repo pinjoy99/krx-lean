@@ -1,80 +1,64 @@
 # region imports
 from AlgorithmImports import *
-from usa_models import set_period, usa_benchmark, usa_fundamentals
 # endregion
 
 
 class UsaValueAlgorithm(QCAlgorithm):
-    """usa_lean example strategy: every month, among the 500 largest US companies by market cap,
-    hold the 50 cheapest, equal weight. Cheap = the most of ``metric`` per dollar of market cap:
+    """Every month, among the 500 largest US companies by market cap, hold the 50 cheapest, equal
+    weight. Plain QuantConnect code: the same file runs on QuantConnect's cloud and in klean
+    (fundamentals there: SEC filings, `usa-lean sec`). Cheap = the highest of the parameter "metric":
 
-        earnings-yield    net income, last twelve months (default)
-        book-to-price     equity (book value)
-        cash-flow-yield   operating cash flow, last twelve months (not meaningful for banks)
-        sales-yield       revenue, last twelve months
+        earnings-yield    net income / market cap (default)
+        book-to-price     equity / market cap
+        cash-flow-yield   operating cash flow / market cap (not meaningful for banks)
+        sales-yield       revenue / market cap
 
-    Values are those of SEC filings published before the day (no look-ahead), and delisted
-    companies are part of the universe (no survivorship bias). Needs `usa-lean sec` (0.0.61+)
-    before the build. Companies without a value, or with a negative one, are left out; so are those
-    above MAX_RATIO, where a wrong share count is likelier than a real bargain, and
-    those that report neither equity nor revenue: commodity and crypto trusts. Assumptions: one
-    security per company (the most traded share class); prices above $1; the previous trading day's
-    market cap; market orders at the next daily bar; LEAN's default US equity fees.
+    Delisted companies are part of the universe (no survivorship bias). Companies without a value, or
+    with a negative one, are left out; so are those above MOST, where a wrong share count is likelier
+    than a real bargain. One security per company (the most traded share class); prices above $1; the
+    previous trading day's market cap; market orders at the next daily bar; LEAN's default US fees.
     """
 
-    HOLDINGS = 50               # parameter "holdings"
-    LARGEST = 500               # parameter "largest": the companies to choose from
-    METRIC = "earnings-yield"   # parameter "metric"
-    FIELDS = {"earnings-yield": "net_income", "book-to-price": "equity",
-              "cash-flow-yield": "operating_cash_flow", "sales-yield": "revenue"}
-    MAX_RATIO = {"earnings-yield": 0.5, "book-to-price": 5, "cash-flow-yield": 1, "sales-yield": 20}
+    RATIOS = {"earnings-yield": lambda r: r.earning_yield, "book-to-price": lambda r: r.book_value_yield,
+              "cash-flow-yield": lambda r: r.cf_yield, "sales-yield": lambda r: r.sales_yield}
+    MOST = {"earnings-yield": 0.5, "book-to-price": 5, "cash-flow-yield": 1, "sales-yield": 20}
 
     def initialize(self):
-        set_period(self, "2017-01-01", "2025-12-31")     # start_date / end_date parameters override it
+        self.set_start_date(2017, 1, 1)
+        self.set_end_date(2025, 12, 31)
         self.set_cash(100_000)
-        self.holdings = int(self.get_parameter("holdings", str(self.HOLDINGS)))
-        self.largest = int(self.get_parameter("largest", str(self.LARGEST)))
-        self.metric = self.get_parameter("metric", self.METRIC)
-        if self.metric not in self.FIELDS:
-            raise ValueError(f"metric {self.metric!r}: use one of {', '.join(self.FIELDS)}")
+        self.set_benchmark("SPY")
+        self.holdings = self.get_parameter("holdings", 50)
+        self.largest = self.get_parameter("largest", 500)
+        self.metric = self.get_parameter("metric", "earnings-yield")
+        if self.metric not in self.RATIOS:
+            raise ValueError(f"metric {self.metric!r}: use one of {', '.join(self.RATIOS)}")
         self.universe_settings.resolution = Resolution.DAILY
-        self.set_benchmark(usa_benchmark(self.get_parameter("benchmark", "SPY")))
         self.last_month = -1
         self.targets = []
         self.rebalance = False
-        self.warned = False
         self.add_universe(self.select)
 
-    def select(self, coarse):
+    def select(self, fundamental):
         if self.time.month == self.last_month:
             return Universe.UNCHANGED
-        coarse = list(coarse)
-        data = usa_fundamentals(coarse[0].time) if coarse else {}
-        if not data:
+        best = {}       # company -> (market cap, dollar volume, its most traded security)
+        for f in fundamental:
+            market_cap = f.market_cap
+            if market_cap <= 0 or f.price <= 1:
+                continue
+            company, volume = f.company_reference.company_id, f.dollar_volume
+            if company not in best or volume > best[company][1]:
+                best[company] = (market_cap, volume, f)
+        largest = sorted(best.values(), key=lambda x: (-x[0], str(x[2].symbol.id)))[:self.largest]
+        ratio, most = self.RATIOS[self.metric], self.MOST[self.metric]
+        ranked = [(ratio(f.valuation_ratios), f.symbol) for _, _, f in largest]
+        ranked = [(value, symbol) for value, symbol in ranked if 0 < value <= most]     # (NaN: not known)
+        if not ranked:
             return Universe.UNCHANGED
         self.last_month = self.time.month
-        best = {}       # cik -> (the company's most traded security, its row)
-        for c in coarse:
-            row = data.get(str(c.symbol.id))
-            if row and row["market_cap"] > 0 and c.price > 1:
-                b = best.get(row["cik"])
-                if b is None or c.dollar_volume > b[0].dollar_volume:
-                    best[row["cik"]] = (c, row)
-        large = sorted(best.values(), key=lambda x: (-x[1]["market_cap"], str(x[0].symbol.id)))[:self.largest]
-        field, most = self.FIELDS[self.metric], self.MAX_RATIO[self.metric]
-        ranked = []
-        for c, row in large:
-            if not row["equity"] and not row["revenue"]:
-                continue        # gold, silver and bitcoin trusts (GLD, IBIT): their "income" is the price gain
-            if row[field] is not None and 0 < row[field] / row["market_cap"] <= most:
-                ranked.append((-row[field] / row["market_cap"], str(c.symbol.id), c.symbol))
-        if not ranked:
-            if not self.warned:
-                self.log(f"no company has {field} on {coarse[0].time:%Y-%m-%d}: run `usa-lean sec`, then `klean update data`")
-                self.warned = True
-            return Universe.UNCHANGED
-        ranked.sort(key=lambda x: x[:2])
-        self.targets = [symbol for _, _, symbol in ranked[:self.holdings]]
+        ranked.sort(key=lambda x: (-x[0], str(x[1].id)))
+        self.targets = [symbol for _, symbol in ranked[:self.holdings]]
         self.rebalance = True
         return self.targets
 

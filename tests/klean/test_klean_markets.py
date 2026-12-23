@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -15,7 +16,7 @@ from unittest import mock
 _HERE = Path(__file__).resolve()
 sys.path[:0] = [str(_HERE.parent), str(_HERE.parents[2])]
 
-from klean import cli, projects, research, results, schedule
+from klean import backtest, cli, params, projects, research, results, schedule
 from klean.workspace import CONFIG_NAME, KleanError, Workspace, check, guess_market
 
 
@@ -89,15 +90,33 @@ class MarketTest(unittest.TestCase):
                 p = projects.create(self.ws, name, language, template)
                 main = projects.main_file(p).read_text()
                 models = "usa_models.py" if language == "python" else "UsaModels.cs"
-                self.assertTrue((p / models).exists(), name)
+                self.assertFalse((p / models).exists(), name)       # plain QuantConnect code since 0.0.65
                 self.assertFalse((p / "krx_models.py").exists() or (p / "KrxModels.cs").exists(), name)
+                self.assertNotRegex(main, r"usa_models|UsaModels|klean\.|krx_lean|usa_lean", name)
+                self.assertRegex(main, r'(set_benchmark|SetBenchmark)\("SPY"\)', name)
                 self.assertNotIn("Market.KRX", main, name)
                 self.assertIn("SPY", main, name)
-                self.assertEqual(projects.project_market(p), "usa")
-                self.assertEqual(projects.models_state(p, "usa"), "current")
+                self.assertEqual(projects.models_state(p, "usa"), "not needed")
+                self.assertEqual(json.loads((p / "config.json").read_text())["algorithm-language"],
+                                 {"python": "Python", "csharp": "CSharp"}[language])        # the LEAN CLI's
+                self.assertIsNone(projects.update_models(p, "usa"))
+                start = "2017-01-01" if template in ("top-market-cap", "value") else "2024-01-02"
+                found = {e["name"]: e["default"] for e in params.find(p, "usa")}
+                self.assertEqual(found["start_date"], start, name)
+                self.assertNotIn("start_date", {e["name"] for e in params.find(p, "krx")}, name)
                 nb = json.loads((p / "research.ipynb").read_text())
-                self.assertIn("usa_models", "".join(c["source"] for c in nb["cells"]))
+                self.assertIn("market_cap", "".join(c["source"] for c in nb["cells"]))
+        self.assertEqual(projects.models_row(self.ws), ("US models in projects", True, "not needed (plain QuantConnect code)"))
+        shutil.copy(projects.USA_PY_MODELS, self.ws.root / "python-value" / "usa_models.py")      # an older project
         self.assertEqual(projects.models_row(self.ws), ("US models in projects", True, "all current"))
+
+    def test_lean_settings_of_the_market(self):
+        with mock.patch("klean.live.ensure_plugin") as plugin:
+            self.assertEqual(backtest.market_config(self.ws)["fundamental-data-provider"],
+                             "QuantConnect.Krx.UsaFundamentalDataProvider")
+            plugin.assert_called_once_with(self.ws)
+            self.assertEqual(backtest.market_config(mock.Mock(market="krx")), {})
+            plugin.assert_called_once()
 
     def test_value_template_is_for_the_us_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,10 +129,10 @@ class MarketTest(unittest.TestCase):
         (self.ws.equity / "SYNTHETIC-DEMO-DATA.txt").write_text("demo")
         p = projects.create(self.ws, "D", "python", "buy-hold")
         main = (p / "main.py").read_text()
-        self.assertIn('usa_benchmark("DEMOE")', main)
+        self.assertIn('self.set_benchmark("DEMOE")', main)
         self.assertIn('"ticker", "DEMO1"', main)
         p = projects.create(self.ws, "T", "csharp", "top-market-cap")
-        self.assertIn('GetParameter("benchmark", "DEMOE")', (p / "Main.cs").read_text())
+        self.assertIn('SetBenchmark("DEMOE")', (p / "Main.cs").read_text())
 
     def test_data_status_and_doctor(self):
         st = results.data_status(self.ws)

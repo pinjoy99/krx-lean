@@ -77,12 +77,18 @@ printed. Refused in a demo workspace.
 without it is "usa" when `data/equity/usa/universe/` holds usa_lean's files and there is no KRX
 data (`workspace.guess_market`). `Workspace.equity` is the market's data folder. What follows the
 market: `doctor` rows (`usa_rows` / `krx_rows`), `results.data_status` (`usa_data_status`), the
-demo marker, `create-project` (US templates; `usa_models.py` / `UsaModels.cs` copied, and
-`projects.project_market` tells a project's market by its helper file), `install data --root` /
+demo marker, `create-project` (US templates: plain QuantConnect code, no helper file;
+`projects.project_market` falls back to the workspace's market), `install data --root` /
 `--demo` (usa_lean's `install` and `demo`), `update data` (`usa_lean.cli.main(["--root", R,
 "all"])`, then the install; Alpaca keys required, no live runs), `schedule` (one job,
 `usa-data`, 18:30 New York time on weekdays), the research notebook, the run manifest's
 `market`, and the GUI's data panel. KRX-only, refused in a US workspace: `update members`, `live`.
+
+LEAN settings of the market (`backtest.market_config`): in a US workspace every backtest, optimization
+run and notebook gets `fundamental-data-provider: QuantConnect.Krx.UsaFundamentalDataProvider`, and
+backtests `job-queue-handler: QuantConnect.Krx.KleanJobQueue` (LEAN's own queue, plus the period from
+the `start_date` / `end_date` parameters), both in klean's LEAN plugin (`klean/plugin/`), which is
+built the first time and after each klean or LEAN update.
 
 ## Optimize
 

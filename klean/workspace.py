@@ -169,6 +169,9 @@ def usa_rows(ws: Workspace) -> list[tuple[str, bool, str]]:
     has = (usa / "daily" / f"{bench}.zip").exists()
     rows.append((f"{bench.upper()} (benchmark)", has or n == 0, str(usa / "daily" / f"{bench}.zip") if has else
                  "missing: every US template uses it"))
+    hourly = (usa / "hour" / f"{bench}.zip").exists()
+    rows.append((f"{bench.upper()} hourly", hourly or n == 0, str(usa / "hour" / f"{bench}.zip") if hourly else
+                 f'missing: set_benchmark("{bench.upper()}") reads it (`klean update data` downloads it)'))
     mhdb = ws.data / "market-hours" / "market-hours-database.json"
     ok = mhdb.exists() and "Equity-usa-[*]" in mhdb.read_text(encoding="utf-8")
     rows.append(("Equity-usa market hours", ok, "LEAN's own" if ok else f"missing in {mhdb} (`klean init` copies LEAN's)"))
