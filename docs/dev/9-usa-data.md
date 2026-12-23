@@ -181,10 +181,13 @@ complete strategy: every month, the 50 cheapest of the 500 largest companies, eq
 | `holdings` | 50 | companies held |
 | `largest` | 500 | companies to choose from, by market cap |
 
-Companies with a negative value, or none, are left out. So are ratios no large company really has
+Companies with a negative value, or none, are left out. So are those that report no stockholders'
+equity: gold, silver and bitcoin trusts (GLD, SLV, IBIT) file with SEC like companies, and their
+`net_income` is the metal's or coin's price gain. So are ratios no large company really has
 (earnings yield above 50%, book to price above 5, cash flow yield above 1, sales yield above 20):
 there the share count is probably wrong (a company that counts only one of its share classes).
-Smaller errors of that kind can still make a company look cheap, so look at what it holds. There is
+Smaller errors of that kind can still make a company look cheap, so look at what it holds (LEAN shows
+a holding under the ticker it had when bought: ANTM for today's ELV). There is
 no sector limit: `earnings-yield` and `book-to-price` often lean to banks and energy.
 
 In an algorithm, copy `examples/python/usa_models.py` next to `main.py`. Select with LEAN's own

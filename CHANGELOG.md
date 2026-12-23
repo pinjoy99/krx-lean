@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.63 — 2026-12-23
+
+- US `value` template: gold, silver and bitcoin trusts (GLD, IAU, SLV, IBIT) are no longer bought
+  as cheap companies. They file with SEC, and their net income is the price gain; the strategy now
+  leaves out whatever reports no stockholders' equity. Projects made with 0.0.62 keep the old
+  `main.py`: create a new one.
+
 ## 0.0.62 — 2026-12-23
 
 - New US strategy template `value` (Python and C#, the same results): every month, the 50 cheapest
