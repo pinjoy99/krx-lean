@@ -385,26 +385,31 @@ class SharesSeries:
         steps = []              # per filing: (avail, [(cost, shares in today's terms, as-of day, value, is_float)])
         newest, since = "", ""
         for avail, asof, _, is_float, facts in self.filings:
-            if not is_float and asof < _days_before(avail, 300):
+            trust = is_float or facts[0][0] == 0            # the cover's is new whatever its date says (SAP, 2019)
+            if not trust and asof < _days_before(avail, 300):
                 continue                                    # last year's count, in this year's report
-            if asof <= newest and since >= _days_before(avail, 200):
-                continue
+            if not trust and asof <= newest and since >= _days_before(avail, 200):
+                continue                                    # (a float is always half a year old)
             if asof > newest:
                 newest, since = asof, avail
-            per = ratio(avail) if ratio else 1.0
+            pers = [ratio(avail) if ratio else 1.0]
+            if ratio:       # a share split before the annual report that states the new ratio
+                later = ratio((dt.date(int(avail[:4]), int(avail[4:6]), int(avail[6:])) + dt.timedelta(days=365)).strftime("%Y%m%d"))
+                pers += [later] if later and pers[0] and later != pers[0] else []
             ways = []
             for i, (rank, asof, value) in enumerate(facts):
                 is_float = rank == len(CONCEPTS)
-                if not is_float and not per:
+                if not is_float and not pers[0]:
                     continue
                 base = (0.8 if is_float else 0.3) if i else 0.0
                 days = [asof]
                 if not is_float and asof < avail and split_factor(asof) != split_factor(avail):
                     days = [avail, asof] if rank > 0 else [asof, avail]
-                for n, day in enumerate(days):
-                    x = listed(value, day, is_float, per)
-                    if x > 0:
-                        ways.append((base + 0.05 * n, x, day, value if is_float else value / per, is_float))
+                for m, per in enumerate(pers[:1] if is_float else pers):
+                    for n, day in enumerate(days):
+                        x = listed(value, day, is_float, per)
+                        if x > 0:
+                            ways.append((base + 0.05 * n + 0.1 * m, x, day, value if is_float else value / per, is_float))
             if ways:
                 steps.append((avail, ways))
         points = []

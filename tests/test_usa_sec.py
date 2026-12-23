@@ -169,8 +169,18 @@ class SecTest(unittest.TestCase):
         self.assertEqual(got(many.clean(one)), [17_700_000, 17_800_000, 22_200_000, 22_300_000, 22_400_000, 22_800_000])
         # Colliers: a count that fits nothing is left out; so is one for a date already known (Alibaba, Lucid)
         odd = series([(*q[0], 50_000_000), (*q[1], 285_000), (*q[2], 50_500_000), ("2016-07-31", "2016-09-10", 404_000_000),
-                      ("2015-12-31", "2016-09-11", 29_000_000), (*q[3], 51_000_000)])
+                      ("2015-12-31", "2016-09-11", 29_000_000), (*q[3], 51_000_000)], "CommonStockSharesOutstanding")
         self.assertEqual(got(odd.clean(one)), [50_000_000, 50_500_000, 51_000_000])
+        # Berkshire: averages in Class A equivalents, then only the float (dated before the last average)
+        berk = sec.SharesSeries([("WeightedAverageNumberOfSharesOutstandingBasic", "b0", "2015-09-30", "2015-11-06", 1_640_000),
+                                 (sec.FLOAT, "b1", "2015-06-30", "2016-02-29", 250_000_000_000), (sec.FLOAT, "b2", "2016-06-30", "2017-02-27", 278_000_000_000)])
+        self.assertEqual(berk.clean(one, lambda d: 130.0, None, lambda d: 4e8).on("20161230"), ("20150630", 250_000_000_000, True))
+        # Hutchmed: a 10-for-1 share split, in two reports before the annual report with the new ratio
+        hcm = series([(*q[0], 66), (*q[1], 666), (*q[2], 666), (*q[3], 690), (*q[4], 700)])
+        self.assertEqual(got(hcm.clean(one, None, lambda d: 0.5 if d < "20161101" else 5.0)), [132, 133.2, 133.2, 138, 140])
+        # SAP: last year's date on the cover page of a new report
+        sap = series([("2017-12-31", "2018-02-28", 1229), ("2017-12-31", "2019-02-28", 1230)])
+        self.assertEqual(sap.clean(one).on("20191230"), ("20171231", 1230, False))
         # CIT: another number in the count's place, in one filing: its average count is used
         dei, avg = "EntityCommonStockSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"
         cit = sec.SharesSeries([(n, f"a{i}", end, filed, v) for i, ((end, filed), a, b) in enumerate(zip(q, (98, 99, 5131, 99, 99), (98, 98, 97, 98, 98)))

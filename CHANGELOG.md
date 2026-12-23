@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.69 — 2026-12-23
+
+- US market caps: Berkshire has one again in 2016 (0.0.68 dropped it), and an ADS whose company split its
+  shares keeps its size until the next annual report states the new ratio (Hutchmed, Zai Lab: were 10 times too large).
+
 ## 0.0.68 — 2026-12-23
 
 - US market caps, what a check of 0.0.67's largest companies still showed. Run `klean update data` (reads the
