@@ -32,6 +32,7 @@ namespace QuantConnect.Algorithm.CSharp
         };
 
         private int _holdings;
+        private string _country;
         private int _largest;
         private string _metric;
         private int _lastMonth = -1;
@@ -49,6 +50,7 @@ namespace QuantConnect.Algorithm.CSharp
             _metric = GetParameter("metric", "earnings-yield");
             if (!Metrics.ContainsKey(_metric))
                 throw new ArgumentException($"metric '{_metric}': use one of {string.Join(", ", Metrics.Keys)}");
+            _country = GetParameter("country", "USA");      // where companies are run from; "all": no filter
             UniverseSettings.Resolution = Resolution.Daily;
             AddUniverse(Select);
         }
@@ -60,6 +62,7 @@ namespace QuantConnect.Algorithm.CSharp
             foreach (var f in fundamental)
             {
                 if (f.MarketCap <= 0 || f.Price <= 1) continue;
+                if (_country != "all" && f.CompanyReference.CountryId != _country) continue;
                 var company = f.CompanyReference.CompanyId;
                 if (!best.TryGetValue(company, out var b) || f.DollarVolume > b.DollarVolume) best[company] = f;
             }

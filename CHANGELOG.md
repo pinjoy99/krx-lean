@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.70 — 2026-12-23
+
+- **US companies only**: `f.company_reference.country_id` (LEAN's own field) now has each company's country, from its
+  business address at SEC, and the templates `top-market-cap` and `value` hold only US companies. Parameter
+  `country`: another country's code, or `all` for no filter (as before).
+- Run `klean update data` first: it downloads SEC's files again for the addresses (about 3 GB), then
+  rebuilds. Until then no company has a country and the new templates find nothing; `klean doctor` says so.
+- Existing projects keep their code: copy the two lines with `country` from a new project
+  (`klean create-project NAME --template top-market-cap`).
+
 ## 0.0.69 — 2026-12-23
 
 - US market caps: Berkshire has one again in 2016 (0.0.68 dropped it), and an ADS whose company split its

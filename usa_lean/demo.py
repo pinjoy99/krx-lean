@@ -102,7 +102,7 @@ def trading_days(start: str, end: str) -> list[str]:
 
 # Synthetic SEC companies: (cik, name, former names, tickers, [(from, shares)], concept). DEMO2's
 # count quadruples and DEMO6's falls tenfold at their splits; the old DEMO5 has no ticker at SEC
-# any more (found by name); DEMOE, an ETF, files nothing.
+# any more (found by name); DEMO6 is run from Ireland; DEMOE, an ETF, files nothing.
 SEC_COMPANIES = [
     ("9000001", "SYNTHETIC DEMO 1 INC", "", "DEMO1", [("20160101", 100_000_000), ("20220101", 95_000_000)],
      "CommonStockSharesOutstanding"),
@@ -165,9 +165,9 @@ def write_sec(root: Path, days: list[str]) -> None:
                                     end.strftime("%Y%m%d"), val * x, "demo"])
     with gzip.open(d / "companies.csv.gz", "wt", encoding="utf-8", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
-        w.writerow(["cik", "name", "former_names", "tickers", "exchanges"])
+        w.writerow(["cik", "name", "former_names", "tickers", "exchanges", "business", "incorporated", "sic"])
         for cik, name, former, tickers, _, _ in SEC_COMPANIES:
-            w.writerow([cik, name, former, tickers, ""])
+            w.writerow([cik, name, former, tickers, "", *(("L2", "L2") if cik == "9000007" else ("CA", "DE")), ""])
 
 
 def generate(root: Path) -> dict:

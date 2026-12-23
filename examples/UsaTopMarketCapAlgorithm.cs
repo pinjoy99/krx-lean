@@ -19,6 +19,7 @@ namespace QuantConnect.Algorithm.CSharp
     public class UsaTopMarketCapAlgorithm : QCAlgorithm
     {
         private int _holdings;
+        private string _country;
         private int _lastMonth = -1;
         private List<Symbol> _targets = new();
         private bool _rebalance;
@@ -30,6 +31,7 @@ namespace QuantConnect.Algorithm.CSharp
             SetCash(100_000);
             SetBenchmark("SPY");
             _holdings = GetParameter("holdings", 20);
+            _country = GetParameter("country", "USA");      // where companies are run from; "all": no filter
             UniverseSettings.Resolution = Resolution.Daily;
             AddUniverse(Select);
         }
@@ -41,6 +43,7 @@ namespace QuantConnect.Algorithm.CSharp
             foreach (var f in fundamental)
             {
                 if (f.MarketCap <= 0 || f.Price <= 1) continue;
+                if (_country != "all" && f.CompanyReference.CountryId != _country) continue;
                 var company = f.CompanyReference.CompanyId;
                 if (!best.TryGetValue(company, out var b) || f.DollarVolume > b.DollarVolume) best[company] = f;
             }

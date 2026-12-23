@@ -587,7 +587,7 @@ def factors_on(rows: list[list[str]]):
 # ---- the build
 
 UNIVERSE_HEADER = ("sid,ticker,close,volume,dollar_volume,market_cap,shares,cik,"
-                   + ",".join(fundamentals.NAMES) + "\n")
+                   + ",".join(fundamentals.NAMES) + ",country\n")
 NO_FUNDAMENTALS = "," * len(fundamentals.NAMES)
 
 
@@ -763,6 +763,7 @@ def build(root: Path) -> dict:
         fdates = [r[0] for r in rows]
         j, last_row = 0, len(rows) - 1
         cik_text = cik or ""
+        country = companies.country.get(cik, "") if cik else ""
         memo_key, memo = None, 0                 # shares change only with a count or a split
         for d, t, c, v in life:
             year = d[:4]
@@ -790,7 +791,7 @@ def build(root: Path) -> dict:
                 fund_rows += ftext != NO_FUNDAMENTALS
             else:
                 ftext = NO_FUNDAMENTALS
-            uhandles[year].write(f"{d},{the_sid},{t},{cs},{v},{dollars},{round(c * shares)},{shares},{cik_text}{ftext}\n")
+            uhandles[year].write(f"{d},{the_sid},{t},{cs},{v},{dollars},{round(c * shares)},{shares},{cik_text}{ftext},{country}\n")
             cap["rows"] += 1
             cap["dollar_volume"] += c * v
             if shares:

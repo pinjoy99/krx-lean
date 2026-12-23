@@ -8,6 +8,7 @@ class UsaTopMarketCapAlgorithm(QCAlgorithm):
     code: the same file runs on QuantConnect's cloud and in klean (market caps there: close x shares
     outstanding from SEC filings, `usa-lean sec`).
 
+    US companies: LEAN's country_id (parameter "country") is USA, so TSMC or Medtronic (Ireland) are not in.
     Delisted companies are part of the universe (no survivorship bias). One security per company (the
     most traded share class, so GOOG and GOOGL don't both count); prices above $1; the previous
     trading day's market cap; market orders at the next daily bar; LEAN's default US equity fees.
@@ -19,6 +20,7 @@ class UsaTopMarketCapAlgorithm(QCAlgorithm):
         self.set_cash(100_000)
         self.set_benchmark("SPY")
         self.holdings = self.get_parameter("holdings", 20)
+        self.country = self.get_parameter("country", "USA")     # where companies are run from; "all": no filter
         self.universe_settings.resolution = Resolution.DAILY
         self.last_month = -1
         self.targets = []
@@ -32,6 +34,8 @@ class UsaTopMarketCapAlgorithm(QCAlgorithm):
         for f in fundamental:
             market_cap = f.market_cap
             if market_cap <= 0 or f.price <= 1:
+                continue
+            if self.country != "all" and f.company_reference.country_id != self.country:
                 continue
             company, volume = f.company_reference.company_id, f.dollar_volume
             if company not in best or volume > best[company][1]:

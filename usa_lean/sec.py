@@ -10,7 +10,8 @@ Download (``usa-lean sec``): SEC's two nightly bulk files, then a compact extrac
 * ``submissions.zip``: each company's name, former names and current tickers.
 
 Raw files under ``<root>/raw/sec/``: ``shares.csv.gz`` (``cik,concept,accn,end,filed,form,val``)
-and ``companies.csv.gz`` (``cik,name,former_names,tickers,exchanges``). The two zips (about
+and ``companies.csv.gz`` (``cik,name,former_names,tickers,exchanges,business,incorporated,sic``: the last three are SEC's
+codes, see ``usa_lean.countries``). The two zips (about
 3 GB) are deleted after the extract unless ``--keep``.
 
 SEC asks automated clients to identify themselves: ``SEC_USER_AGENT`` (``"Your Name
@@ -47,7 +48,7 @@ from pathlib import Path
 
 import requests
 
-from usa_lean import ads, alpaca, fundamentals
+from usa_lean import ads, alpaca, countries, fundamentals
 
 log = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ def shares_rows(facts: dict) -> list[tuple]:
 def company_row(sub: dict) -> list[str]:
     former = "|".join(x.get("name", "") for x in sub.get("formerNames") or [] if x.get("name"))
     return [sub.get("name", ""), former, ";".join(t for t in sub.get("tickers") or [] if t),
-            ";".join(e for e in sub.get("exchanges") or [] if e)]
+            ";".join(e for e in sub.get("exchanges") or [] if e), *countries.codes(sub), str(sub.get("sic") or "")]
 
 
 def extract(root: Path) -> dict:
@@ -156,7 +157,7 @@ def extract(root: Path) -> dict:
     _write_gz(d / "fundamentals.csv.gz", fbuf.getvalue())
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    w.writerow(["cik", "name", "former_names", "tickers", "exchanges"])
+    w.writerow(["cik", "name", "former_names", "tickers", "exchanges", "business", "incorporated", "sic"])
     with zipfile.ZipFile(d / "submissions.zip") as z:
         have = set(z.namelist())
         for cik in sorted(ciks, key=int):
@@ -175,11 +176,19 @@ def _write_gz(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def _has_country(d: Path) -> bool:
+    path = d / "companies.csv.gz"
+    if not path.exists():
+        return False
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return "business" in f.readline()
+
+
 def scrape(root: Path, keep: bool = False, max_age_days: int = 7) -> dict:
     """Download the bulk files (when the extract is older than ``max_age_days``) and extract."""
     d = sec_dir(root)
     out = d / "shares.csv.gz"
-    if (out.exists() and (d / "fundamentals.csv.gz").exists()          # (fundamentals: since 0.0.61)
+    if (out.exists() and (d / "fundamentals.csv.gz").exists() and _has_country(d)      # (since 0.0.61, 0.0.70)
             and (dt.datetime.now().timestamp() - out.stat().st_mtime) < max_age_days * 86400):
         log.info("sec: the extract is less than %d days old, kept (--force to download again)", max_age_days)
         stats = {"downloaded": False}
@@ -253,18 +262,25 @@ class Companies:
         self.by_ticker: dict[str, set[str]] = {}
         self.by_name: dict[str, set[str]] = {}
         self.names: dict[str, str] = {}
+        self.country: dict[str, str] = {}
         self.words: dict[str, list[list[str]]] = {}
         self.series: dict[str, SharesSeries] = {}
         if not self.ok:
             return
         facts: dict[str, list[tuple]] = {}
         self.ratios = ads.Ratios(root)
+        annual: dict[str, tuple[str, str]] = {}         # cik -> its latest annual report: (filed, form)
         for r in _read_gz(d / "shares.csv.gz"):
+            form = r["form"].split("/")[0]
+            if form in ("10-K", *countries.FOREIGN_FORMS) and r["filed"] > annual.get(r["cik"], ("",))[0]:
+                annual[r["cik"]] = (r["filed"], form)
             facts.setdefault(r["cik"], []).append((r["concept"], r["accn"], r["end"], r["filed"], int(r["val"])))
         self.series = {cik: SharesSeries(rows) for cik, rows in facts.items()}
         for r in _read_gz(d / "companies.csv.gz"):
             cik = r["cik"]
             self.names[cik] = r["name"]
+            self.country[cik] = countries.country(r.get("business") or "", r.get("incorporated") or "",
+                                                  annual.get(cik, ("", ""))[1] in countries.FOREIGN_FORMS)
             for t in filter(None, r["tickers"].split(";")):
                 self.by_ticker.setdefault(norm_ticker(t), set()).add(cik)
             for n in [r["name"], *filter(None, r["former_names"].split("|"))]:

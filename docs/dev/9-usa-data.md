@@ -138,7 +138,7 @@ With `SEC_USER_AGENT` set, `all` refreshes it every two weeks. What it does:
 - **Point in time**: a count is used from the day after its filing date, for at most 400 days, and
   adjusted for splits between its as-of date and the day with the security's own split factors.
 - `lean/equity/usa/universe/yyyyMMdd.zip`, one per trading day:
-  `sid,ticker,close,volume,dollar_volume,market_cap,shares,cik,revenue,net_income,operating_cash_flow,equity,assets`
+  `sid,ticker,close,volume,dollar_volume,market_cap,shares,cik,revenue,net_income,operating_cash_flow,equity,assets,country`
   for every security in the coarse universe (no warrants, rights, units, preferred shares).
   `market_cap` is 0 where no count is known; the fundamentals are empty where none is known.
 
@@ -184,12 +184,19 @@ the values known on the trading day before, never later ones.
 | `f.market_cap`, `f.company_profile.shares_outstanding` | SEC share count x close |
 | `f.has_fundamental_data` | the security has a SEC company |
 | `f.company_reference.company_id`, `.cik` | the CIK (one for all share classes) |
+| `f.company_reference.country_id` | where the company is run from: its business address at SEC, as `USA`, `CHN`, `IRL` |
 | `financial_statements.income_statement.total_revenue`, `.net_income` (`.twelve_months` or `.value`) | revenue, net income |
 | `financial_statements.cash_flow_statement.operating_cash_flow` | operating cash flow |
 | `financial_statements.balance_sheet.stockholders_equity`, `.total_assets` | the latest balance sheet |
 | `valuation_ratios.earning_yield`, `.book_value_yield`, `.cf_yield`, `.sales_yield` | the value / market cap |
 | `valuation_ratios.pe_ratio`, `.pb_ratio`, `.pcf_ratio`, `.ps_ratio` | the inverse; NaN if not positive |
 | `valuation_ratios.book_value_per_share`, `.cfo_per_share`, `.sales_per_share` | the value / shares |
+
+The country is where the company is run from, not where it is incorporated: Alibaba (a Cayman company)
+is `CHN`, Carnival (Panama) `USA`; Medtronic, Accenture (Dublin) and Linde (UK) are `IRL`, `IRL` and `GBR`, although
+they are in the S&P 500. SEC keeps only today's address, so a company that moved has today's country in every
+year. QuantConnect's cloud has Morningstar's country, which can differ for such companies
+(`usa_lean/countries.py`).
 
 Everything else (sectors, growth, margins, ROE, ...) is missing here: NaN, 0 or `None`, as in LEAN
 when Morningstar has no value.
@@ -204,6 +211,7 @@ complete strategy: every month, the 50 cheapest of the 500 largest companies, eq
 |---|---|---|
 | `metric` | `earnings-yield` | or `book-to-price`, `cash-flow-yield`, `sales-yield`: the value / market cap |
 | `holdings` | 50 | companies held |
+| `country` | `USA` | only companies run from there; `all`: no filter |
 | `largest` | 500 | companies to choose from, by market cap |
 
 Companies with a negative value, or none, are left out. Partnerships (EPD, MPLX)

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -162,6 +163,11 @@ def usa_rows(ws: Workspace) -> list[tuple[str, bool, str]]:
     rows.append(("US coarse universe", bool(coarse) or n == 0,
                  f"{len(coarse)} days ({coarse[0].stem} → {coarse[-1].stem})" if coarse else "none"))
     caps = sorted((usa / "universe").glob("*.zip"))
+    if caps:
+        with zipfile.ZipFile(caps[-1]) as z, z.open(z.namelist()[0]) as f:
+            ok = b",country" in f.readline()
+        rows.append(("US company countries", ok, "in the universe files (`company_reference.country_id`)" if ok else
+                     "missing: the US templates hold only US companies and would find none; run `klean update data`"))
     rows.append(("US market caps (universe files)", True,
                  f"{len(caps)} days ({caps[0].stem} → {caps[-1].stem})" if caps else
                  "none: only the top-market-cap and value templates need them (`usa-lean sec`, then `klean update data`)"))

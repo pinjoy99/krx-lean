@@ -388,6 +388,16 @@ for p in ValuePy ValueCs; do                # the period of a plain set_start_da
   klean backtest $p --parameter start_date 2020-01-01 --parameter end_date 2020-12-31 >$p.period.txt 2>&1 || { tail -30 $p.period.txt; fail "$p with a period"; }
   grep -rqh "2021-01-01 00:00:00 END value" $p/backtests || fail "$p: end_date didn't end the backtest"
 done
+klean backtest TopPy --parameter holdings 5 --parameter country all >all.txt 2>&1 || { tail -30 all.txt; fail "TopPy with every country"; }
+klean backtest TopPy --parameter holdings 5 >usa.txt 2>&1 || { tail -30 usa.txt; fail "TopPy with US companies"; }
+python3 - TopPy <<'PY' || fail "the country filter: DEMO6 is an Irish company"
+import glob, re, sys
+runs = sorted(glob.glob(sys.argv[1] + "/backtests/*/log.txt"))[-2:]
+held = [re.findall(r"holdings=(\[.*?\])", open(r).read())[-1] for r in runs]
+print("country filter: all", held[0], "USA", held[1])
+sys.exit(not ("DEMO6" in held[0] and "DEMO6" not in held[1]))
+PY
+grep -q "OK  US company countries" doctor.txt || fail "doctor doesn't check the countries"
 mkdir Probe
 cat > Probe/main.py <<'PY'
 from AlgorithmImports import *
@@ -420,6 +430,7 @@ class Probe(QCAlgorithm):
             want = [cap, num("revenue"), num("net_income"), num("equity"), num("assets"), num("operating_cash_flow"),
                     num("net_income"), cap if num("equity") > 0 else float("nan"), num("shares"), num("close")]
             if r["cik"] and f.company_reference.company_id != r["cik"] or f.has_fundamental_data != bool(r["cik"]): self.bad += 1
+            if r["cik"] and f.company_reference.country_id != r["country"]: self.bad += 1; self.debug(f"BAD country {f.symbol}")
             for i, (g, w) in enumerate(zip(got, want)):
                 self.checked += 1
                 same = (g != g and w != w) or abs(g - w) <= 1e-6 * max(1, abs(w)) or (g != g or g == 0) and not r["cik"]

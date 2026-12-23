@@ -6,6 +6,7 @@ using System.IO.Compression;
 using QuantConnect.Data.Fundamental;
 using QuantConnect.Data.UniverseSelection;
 using QuantConnect.Interfaces;
+using QuantConnect.Logging;
 using QuantConnect.Securities;
 
 namespace QuantConnect.Krx
@@ -17,7 +18,7 @@ namespace QuantConnect.Krx
     /// klean sets it as LEAN's "fundamental-data-provider" in US workspaces.
     ///
     /// Price, volume and the factors come from the coarse files, by LEAN's default provider. Filled
-    /// from SEC: MarketCap, SharesOutstanding, CompanyId and CIK (both the CIK), HasFundamentalData,
+    /// from SEC: MarketCap, SharesOutstanding, CompanyId and CIK (both the CIK), CountryId, HasFundamentalData,
     /// revenue, net income and operating cash flow (TwelveMonths), equity and total assets (every
     /// period: the latest balance sheet) and the ratios that follow from them. Everything else is
     /// what LEAN gives for a missing value: NaN, 0 or null.
@@ -26,7 +27,7 @@ namespace QuantConnect.Krx
     {
         private sealed class Row
         {
-            public string Cik;
+            public string Cik, Country;
             public double MarketCap, Shares;
             public double Revenue, NetIncome, OperatingCashFlow, Equity, Assets;      // NaN: not known
         }
@@ -36,6 +37,7 @@ namespace QuantConnect.Krx
         private readonly object _lock = new();
         private SecurityExchangeHours _exchangeHours;
         private DateTime _date;         // the day asked for last
+        private bool _warned;           // about files without countries
         private DateTime _fileDate;     // the day of the file in _rows
 
         public override void Initialize(IDataProvider dataProvider, bool liveMode)
@@ -80,6 +82,9 @@ namespace QuantConnect.Krx
                 case FundamentalProperty.CompanyReference_CompanyId:
                 case FundamentalProperty.CompanyReference_CIK:
                     return r.Cik;
+                case FundamentalProperty.CompanyReference_CountryId:
+                case FundamentalProperty.CompanyReference_BusinessCountryID:
+                    return r.Country;
                 case FundamentalProperty.CompanyProfile_MarketCap:
                     return (long)r.MarketCap;
                 case FundamentalProperty.CompanyProfile_SharesOutstanding:
@@ -166,7 +171,13 @@ namespace QuantConnect.Krx
             int sid = header.IndexOf("sid"), cap = header.IndexOf("market_cap"),
                 shares = header.IndexOf("shares"), cik = header.IndexOf("cik"), revenue = header.IndexOf("revenue"),
                 income = header.IndexOf("net_income"), cash = header.IndexOf("operating_cash_flow"),
-                equity = header.IndexOf("equity"), assets = header.IndexOf("assets");
+                equity = header.IndexOf("equity"), assets = header.IndexOf("assets"),
+                country = header.IndexOf("country");
+            if (country < 0 && !_warned)
+            {
+                _warned = true;
+                Log.Error("UsaFundamentalDataProvider: the data has no company countries yet, so nothing passes a country_id filter: run `klean update data`");
+            }
             string line;
             while ((line = reader.ReadLine()) != null)
             {
@@ -179,7 +190,7 @@ namespace QuantConnect.Krx
                 }
                 var row = new Row
                 {
-                    Cik = c[cik], MarketCap = Number(cap), Shares = Number(shares),
+                    Cik = c[cik], Country = country >= 0 && country < c.Length ? c[country] : "", MarketCap = Number(cap), Shares = Number(shares),
                     Revenue = Number(revenue), NetIncome = Number(income), OperatingCashFlow = Number(cash),
                     Equity = Number(equity), Assets = Number(assets),
                 };

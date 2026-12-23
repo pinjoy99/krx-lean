@@ -238,11 +238,12 @@ class DemoBuildTest(unittest.TestCase):
         # the first quarter: no count published yet (DEMO1's first filing is on 2016-02-10)
         self.assertEqual(day("20160104")["DEMO1"][5], "0")
         self.assertNotEqual(day("20160211")["DEMO1"][5], "0")
+        self.assertEqual(before["DEMO6"][-1], "IRL")
         # fundamentals: DEMO1's latest filing (filed 2020-08-10, 100M shares), DEMO2 a loss
-        self.assertEqual(before["DEMO1"][8:], ["2000000000", "200000000", "300000000", "1500000000", "4000000000"])
+        self.assertEqual(before["DEMO1"][8:], ["2000000000", "200000000", "300000000", "1500000000", "4000000000", "USA"])
         self.assertEqual(int(before["DEMO2"][9]), -50_000_000)
-        self.assertEqual(before["DEMOE"][8:], [""] * 5)
-        self.assertEqual(day("20160104")["DEMO1"][8:], [""] * 5)          # nothing filed yet
+        self.assertEqual(before["DEMOE"][8:], [""] * 6)
+        self.assertEqual(day("20160104")["DEMO1"][8:], [""] * 5 + ["USA"])          # nothing filed yet
 
     def test_rebuild_keeps_unchanged_files(self):
         coarse = self.lean("fundamental", "coarse", "20200102.csv")

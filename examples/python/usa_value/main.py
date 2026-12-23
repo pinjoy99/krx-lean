@@ -13,6 +13,7 @@ class UsaValueAlgorithm(QCAlgorithm):
         cash-flow-yield   operating cash flow / market cap (not meaningful for banks)
         sales-yield       revenue / market cap
 
+    US companies: LEAN's country_id (parameter "country") is USA, so TSMC or Medtronic (Ireland) are not in.
     Delisted companies are part of the universe (no survivorship bias). Companies without a value, or
     with a negative one, are left out; so are those above MOST, where a wrong share count is likelier
     than a real bargain. One security per company (the most traded share class); prices above $1; the
@@ -33,6 +34,7 @@ class UsaValueAlgorithm(QCAlgorithm):
         self.metric = self.get_parameter("metric", "earnings-yield")
         if self.metric not in self.RATIOS:
             raise ValueError(f"metric {self.metric!r}: use one of {', '.join(self.RATIOS)}")
+        self.country = self.get_parameter("country", "USA")     # where companies are run from; "all": no filter
         self.universe_settings.resolution = Resolution.DAILY
         self.last_month = -1
         self.targets = []
@@ -46,6 +48,8 @@ class UsaValueAlgorithm(QCAlgorithm):
         for f in fundamental:
             market_cap = f.market_cap
             if market_cap <= 0 or f.price <= 1:
+                continue
+            if self.country != "all" and f.company_reference.country_id != self.country:
                 continue
             company, volume = f.company_reference.company_id, f.dollar_volume
             if company not in best or volume > best[company][1]:

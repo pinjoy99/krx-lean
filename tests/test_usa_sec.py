@@ -31,7 +31,8 @@ FACTS = {   # CIK -> companyfacts JSON
         fact("2020-03-31", 5, "b1", "2020-05-01")]}}}}},
 }
 SUBMISSIONS = {
-    "1": {"name": "Big Co Inc /DE/", "tickers": ["BIG", "BIG-B"], "exchanges": ["NYSE"],
+    "1": {"name": "Big Co Inc /DE/", "tickers": ["BIG", "BIG-B"], "exchanges": ["NYSE"], "sic": "3571", "stateOfIncorporation": "DE",
+          "addresses": {"business": {"stateOrCountry": "CA"}},
           "formerNames": [{"name": "Small Co", "from": "2000", "to": "2010"}]},
     "2": {"name": "No Shares", "tickers": ["NOS"], "exchanges": []},
 }
@@ -109,7 +110,7 @@ class SecTest(unittest.TestCase):
         d = sec.sec_dir(self.root)
         self.assertFalse((d / "companyfacts.zip").exists())               # only the extract is kept
         with gzip.open(d / "companies.csv.gz", "rt") as f:
-            self.assertEqual(f.read().splitlines()[1], "1,Big Co Inc /DE/,Small Co,BIG;BIG-B,NYSE")
+            self.assertEqual(f.read().splitlines()[1], "1,Big Co Inc /DE/,Small Co,BIG;BIG-B,NYSE,CA,DE,3571")
         c = sec.Companies(self.root)
         self.assertEqual(list(c.series), ["1"])                            # NO SHARES has no counts
         self.assertEqual(c.series["1"].points, [("20200502", "20200420", 1_300_000, False),
@@ -202,6 +203,22 @@ class SecTest(unittest.TestCase):
                             ("EntityCommonStockSharesOutstanding", 2000)):        # restated, not restated, restated cover
             s = series([(*q[0], 100), (*q[1], 100), (*q[2], third), (*q[3], 2000), (*q[4], 2000)], name)
             self.assertEqual(shares(s), [2000] * 5, (name, third))
+
+    def test_country(self):
+        from usa_lean import countries as c
+        self.assertEqual(c.country("F4", "E9", True), "CHN")         # Alibaba: run from China, a Cayman company
+        self.assertEqual(c.country("FL", "R1", False), "USA")        # Carnival
+        self.assertEqual(c.country("L2", "L2", False), "IRL")        # Medtronic
+        self.assertEqual(c.country("NY", "N0", True), "LBR")         # a foreign issuer's US address
+        self.assertEqual((c.country("", "DE", False), c.country("", "", False), c.country("A6", "", True)), ("USA", "", "CAN"))
+        self.assertEqual(c.codes({"addresses": {"business": {"stateOrCountry": None, "countryCode": "M0"}}}), ("M0", ""))
+        self.assertEqual(c.codes({}), ("", ""))
+        self.assertTrue(all(len(v) == 3 for v in c.ISO3.values()))
+        self.assertEqual(len(c._CODES) // 2, len(set(c._CODES[::2])))
+        # an extract without countries is downloaded again
+        d = sec.sec_dir(self.root)
+        sec._write_gz(d / "companies.csv.gz", "cik,name,former_names,tickers,exchanges\n")
+        self.assertFalse(sec._has_country(d))
 
     def test_funds_and_notes_are_not_their_issuer(self):
         for n in ("Bank of Montreal ZC SP ETN REDEEM 08/01/2038 USD 50 - Ser D FNGU", "ProShares Ultra Silver", "Some ETF"):
