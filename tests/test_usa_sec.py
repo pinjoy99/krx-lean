@@ -206,7 +206,7 @@ class SecTest(unittest.TestCase):
 
     def test_country(self):
         from usa_lean import countries as c
-        self.assertEqual(c.country("F4", "E9", True), "CHN")         # Alibaba: run from China, a Cayman company
+        self.assertEqual(c.country("F4", "E9", True), "CHN")         # JD.com: run from China, a Cayman company
         self.assertEqual(c.country("FL", "R1", False), "USA")        # Carnival
         self.assertEqual(c.country("L2", "L2", False), "IRL")        # Medtronic
         self.assertEqual(c.country("NY", "N0", True), "LBR")         # a foreign issuer's US address

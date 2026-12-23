@@ -5,7 +5,7 @@ SEC writes the business address and the place of incorporation with its own code
 ("CA"), Canadian provinces ("A6"), countries ("L2" Ireland).
 https://www.sec.gov/submit-filings/filer-support-resources/edgar-state-country-codes
 
-The country is where the company is run from: Alibaba (incorporated in the Cayman Islands) is CHN,
+The country is where the company is run from: JD.com (incorporated in the Cayman Islands) is CHN,
 Carnival (Panama, run from Miami) USA, Medtronic (Dublin) IRL. A company that files as a foreign
 issuer (20-F, 40-F) but gives a US address, its agent's or an office's, has the country it is incorporated in.
 SEC keeps today's address only, so a company that has moved has today's country in every year.

@@ -192,7 +192,7 @@ the values known on the trading day before, never later ones.
 | `valuation_ratios.pe_ratio`, `.pb_ratio`, `.pcf_ratio`, `.ps_ratio` | the inverse; NaN if not positive |
 | `valuation_ratios.book_value_per_share`, `.cfo_per_share`, `.sales_per_share` | the value / shares |
 
-The country is where the company is run from, not where it is incorporated: Alibaba (a Cayman company)
+The country is where the company is run from, not where it is incorporated: JD.com (a Cayman company)
 is `CHN`, Carnival (Panama) `USA`; Medtronic, Accenture (Dublin) and Linde (UK) are `IRL`, `IRL` and `GBR`, although
 they are in the S&P 500. SEC keeps only today's address, so a company that moved has today's country in every
 year. QuantConnect's cloud has Morningstar's country, which can differ for such companies
