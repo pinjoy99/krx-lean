@@ -17,7 +17,7 @@ namespace QuantConnect.Algorithm.CSharp
     /// companies are part of the universe (no survivorship bias). Needs `usa-lean sec` (0.0.61+)
     /// before the build. Companies without a value, or with a negative one, are left out; so are
     /// those above the metric's maximum, where a wrong share count is likelier than a real bargain,
-    /// and those that report no stockholders' equity: commodity and crypto trusts.
+    /// and those that report neither equity nor revenue: commodity and crypto trusts.
     /// One security per company (the most traded share class); prices above $1; the previous
     /// trading day's market cap; market orders at the next daily bar; LEAN's default US fees.
     /// </summary>
@@ -72,8 +72,9 @@ namespace QuantConnect.Algorithm.CSharp
             var ranked = best.Values
                 .OrderByDescending(x => x.Data.MarketCap).ThenBy(x => x.Row.Symbol.ID.ToString(), StringComparer.Ordinal)
                 .Take(_largest)
-                // no equity: gold, silver and bitcoin trusts (GLD, IBIT); their "income" is the price gain
-                .Where(x => x.Data.Equity != null && value(x.Data) != null)
+                // neither: gold, silver and bitcoin trusts (GLD, IBIT); their "income" is the price gain
+                .Where(x => (x.Data.Equity ?? 0) != 0 || (x.Data.Revenue ?? 0) != 0)
+                .Where(x => value(x.Data) != null)
                 .Select(x => (x.Row.Symbol, Ratio: (double)value(x.Data).Value / (double)x.Data.MarketCap))
                 .Where(x => x.Ratio > 0 && x.Ratio <= max)
                 .OrderByDescending(x => x.Ratio).ThenBy(x => x.Symbol.ID.ToString(), StringComparer.Ordinal)

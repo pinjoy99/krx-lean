@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.64 — 2026-12-23
+
+- US `value` template: 0.0.63's rule against commodity and crypto trusts (no stockholders' equity)
+  also left out partnerships such as EPD and MPLX, which report partners' capital instead. Now only
+  what reports neither equity nor revenue is left out. Create a new project to get it.
+
 ## 0.0.63 — 2026-12-23
 
 - US `value` template: gold, silver and bitcoin trusts (GLD, IAU, SLV, IBIT) are no longer bought

@@ -17,7 +17,7 @@ class UsaValueAlgorithm(QCAlgorithm):
     companies are part of the universe (no survivorship bias). Needs `usa-lean sec` (0.0.61+)
     before the build. Companies without a value, or with a negative one, are left out; so are those
     above MAX_RATIO, where a wrong share count is likelier than a real bargain, and
-    those that report no stockholders' equity: commodity and crypto trusts. Assumptions: one
+    those that report neither equity nor revenue: commodity and crypto trusts. Assumptions: one
     security per company (the most traded share class); prices above $1; the previous trading day's
     market cap; market orders at the next daily bar; LEAN's default US equity fees.
     """
@@ -64,7 +64,7 @@ class UsaValueAlgorithm(QCAlgorithm):
         field, most = self.FIELDS[self.metric], self.MAX_RATIO[self.metric]
         ranked = []
         for c, row in large:
-            if row["equity"] is None:
+            if not row["equity"] and not row["revenue"]:
                 continue        # gold, silver and bitcoin trusts (GLD, IBIT): their "income" is the price gain
             if row[field] is not None and 0 < row[field] / row["market_cap"] <= most:
                 ranked.append((-row[field] / row["market_cap"], str(c.symbol.id), c.symbol))

@@ -181,9 +181,11 @@ complete strategy: every month, the 50 cheapest of the 500 largest companies, eq
 | `holdings` | 50 | companies held |
 | `largest` | 500 | companies to choose from, by market cap |
 
-Companies with a negative value, or none, are left out. So are those that report no stockholders'
-equity: gold, silver and bitcoin trusts (GLD, SLV, IBIT) file with SEC like companies, and their
-`net_income` is the metal's or coin's price gain. So are ratios no large company really has
+Companies with a negative value, or none, are left out. So are those that report
+neither equity nor revenue: gold, silver and bitcoin trusts (GLD, SLV, IBIT) file with SEC like
+companies, and their `net_income` is the metal's or coin's price gain. Partnerships (EPD, MPLX)
+report partners' capital, not stockholders' equity: they have no `equity` here, so
+`book-to-price` can't pick them; the other metrics can. So are ratios no large company really has
 (earnings yield above 50%, book to price above 5, cash flow yield above 1, sales yield above 20):
 there the share count is probably wrong (a company that counts only one of its share classes).
 Smaller errors of that kind can still make a company look cheap, so look at what it holds (LEAN shows
