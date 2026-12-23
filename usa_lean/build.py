@@ -734,6 +734,7 @@ def build(root: Path) -> dict:
         kind = kind_of(sec.ticker, name)
         ciks = (companies.match([x.ticker for x in sec.segments], name, sec.first, sec.last)
                 if companies.ok and kind not in NOT_IN_COARSE else [])
+        ciks = [c for c in ciks if not edgar.is_commodity_fund(companies.names.get(c, ""))]
         cik = ciks[0] if ciks else None
         sec_rows.append([sec.permtick, the_sid, ";".join(s.ticker for s in sec.segments), sec.first, sec.last,
                          "yes" if sec.active else "no", sec.asset.get("exchange", ""), kind, name,
@@ -751,6 +752,7 @@ def build(root: Path) -> dict:
             i = bisect.bisect_right(dates, day) - 1
             return life[max(i, 0)][2] if life else None
         factor = factors_on(rows)
+        series = [s.clean(lambda day: float(factor(day)[1]), close_on) for s in series]
         fdates = [r[0] for r in rows]
         j, last_row = 0, len(rows) - 1
         cik_text = cik or ""

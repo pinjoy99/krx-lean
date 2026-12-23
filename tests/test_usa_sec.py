@@ -23,8 +23,7 @@ FACTS = {   # CIK -> companyfacts JSON
     "1": {"cik": 1, "entityName": "BIG CO", "facts": {
         "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
             fact("2020-04-20", 600, "a1", "2020-05-01"),            # too small: a tagging error
-            fact("2020-04-20", 1_000_000, "a1", "2020-05-01"),     # two share classes in one filing
-            fact("2020-04-20", 300_000, "a1", "2020-05-01")]}}},
+            fact("2020-04-20", 1_300_000, "a1", "2020-05-01")]}}},
         "us-gaap": {"CommonStockSharesOutstanding": {"units": {"shares": [
             fact("2020-03-31", 1_200_000, "a1", "2020-05-01"),     # the cover page's wins in a1
             fact("2020-06-30", 1_250_000, "a2", "2020-08-01")]}}}}},
@@ -142,6 +141,44 @@ class SecTest(unittest.TestCase):
         both = sec.SharesSeries([(sec.FLOAT, "k", "2020-03-31", "2020-11-15", 9), (
             "EntityCommonStockSharesOutstanding", "k", "2020-10-31", "2020-11-15", 1_000_000)])
         self.assertEqual(both.points[0][2:], (1_000_000, False))         # a count in the same filing wins
+
+    def test_a_quarters_and_the_year_to_dates_averages_are_not_added(self):
+        name = "WeightedAverageNumberOfSharesOutstandingBasic"
+        facts = {"facts": {"us-gaap": {name: {"units": {"shares": [
+            {**fact("2021-09-30", 2_819_000_000, "q3", "2021-10-26"), "start": "2021-07-01"},       # Meta-like
+            {**fact("2021-09-30", 2_834_000_000, "q3", "2021-10-26"), "start": "2021-01-01"}]}}}}}
+        s = sec.SharesSeries([(n, a, e, f, v) for n, a, e, f, _, v in sec.shares_rows(facts)])
+        self.assertEqual(s.on("20211101"), ("20210930", 2_819_000_000, False))
+
+    def test_clean(self):
+        def series(values, name="EntityCommonStockSharesOutstanding"):
+            return sec.SharesSeries([(name, f"a{i}", end, filed, v) for i, (end, filed, v) in enumerate(values)])
+        q = [("2016-01-31", "2016-02-10"), ("2016-04-30", "2016-05-10"), ("2016-07-31", "2016-08-10"),
+             ("2016-10-31", "2016-11-10"), ("2017-01-31", "2017-02-10")]
+        one = lambda day: 1.0
+        got = lambda s: [p[2] for p in s.points]
+        million = series([(*q[0], 400), (*q[1], 390), (*q[2], 380_000_000), (*q[3], 370), (*q[4], 0.36)])
+        self.assertEqual([round(x, 6) for x in got(million.clean(one))], [400, 390, 380, 370, 360])
+        growth = series([(*q[0], 10), (*q[1], 11), (*q[2], 60), (*q[3], 61), (*q[4], 62)])       # a merger: kept
+        self.assertEqual(got(growth.clean(one)), [10, 11, 60, 61, 62])
+        first = series([(*q[0], 1_000_000), (*q[1], 1)])             # two filings: nobody knows which is right
+        self.assertEqual(got(first.clean(one)), [1_000_000, 1])
+        # a 20-for-1 split on 2016-08-05, between the third count's date and its filing
+        split = lambda day: 0.05 if day < "20160805" else 1.0
+        shares = lambda s: [round(p[2] / split(p[1])) for p in s.clean(split).points]
+        for name, third in (("WeightedAverageNumberOfSharesOutstandingBasic", 2000), ("EntityCommonStockSharesOutstanding", 100),
+                            ("EntityCommonStockSharesOutstanding", 2000)):        # restated, not restated, restated cover
+            s = series([(*q[0], 100), (*q[1], 100), (*q[2], third), (*q[3], 2000), (*q[4], 2000)], name)
+            self.assertEqual(shares(s), [2000] * 5, (name, third))
+
+    def test_commodity_funds(self):
+        for n in ("SPDR GOLD TRUST", "iShares Bitcoin Trust ETF", "ISHARES SILVER TRUST", "World Gold Trust",
+                  "United States Oil Fund, LP", "Grayscale CoinDesk Crypto 5 ETF", "Goldman Sachs Physical Gold ETF",
+                  "Invesco CurrencyShares Euro Currency Trust", "United States Commodity Index Funds Trust"):
+            self.assertTrue(sec.is_commodity_fund(n), n)
+        for n in ("KKR & Co. Inc.", "BUCKEYE PARTNERS, L.P.", "ROYAL GOLD INC", "EXXON MOBIL CORP", "Camden Property Trust",
+                  "North European Oil Royalty Trust", "NORTHERN TRUST CORP", "NATIONAL FUEL GAS CO", "Marathon Oil Corp"):
+            self.assertFalse(sec.is_commodity_fund(n), n)
 
     def test_a_new_holding_company_and_its_predecessor(self):
         d = sec.sec_dir(self.root)

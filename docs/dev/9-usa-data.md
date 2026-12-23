@@ -111,7 +111,7 @@ cd ~/usa-workspace && klean install data --root ~/usa-data
 With `SEC_USER_AGENT` set, `all` refreshes it every two weeks. What it does:
 
 - **Shares outstanding** per filing: the cover page's count (`dei:EntityCommonStockSharesOutstanding`,
-  summed over share classes), else the balance sheet's, else a partnership's units, else the
+  one per filing), else the balance sheet's, else a partnership's units, else the
   weighted average, else the public
   float (`dei:EntityPublicFloat`, dollars) turned into shares at the security's close on its date:
   for companies that count shares only per class (Visa, Berkshire), a little low since the float
@@ -192,8 +192,10 @@ the values known on the trading day before, never later ones.
 | `valuation_ratios.book_value_per_share`, `.cfo_per_share`, `.sales_per_share` | the value / shares |
 
 Everything else (sectors, growth, margins, ROE, ...) is missing here: NaN, 0 or `None`, as in LEAN
-when Morningstar has no value. Trusts that hold gold, silver or bitcoin (GLD, SLV, IBIT) file with
-SEC like companies, and their "net income" is the price gain: they get no fundamentals.
+when Morningstar has no value.
+Funds that hold metal, coins or commodities (GLD, SLV, IBIT) file with SEC like companies, and their
+"net income" is the price gain: they are recognized by their SEC name and get no market cap and no
+fundamentals, like other ETFs.
 
 The `value` template (`examples/python/usa_value/main.py`, `examples/UsaValueAlgorithm.cs`) is a
 complete strategy: every month, the 50 cheapest of the 500 largest companies, equal weight.
@@ -214,6 +216,13 @@ a holding under the ticker it had when bought: ANTM for today's ELV). There is
 no sector limit: `earnings-yield` and `book-to-price` often lean to banks and energy.
 
 `examples/python/usa_top_market_cap/main.py` holds the 20 largest companies, rebalanced monthly.
+
+How a count is chosen (`usa_lean/sec.py`, `SharesSeries`): per filing the cover page's, else the balance
+sheet's, else the weighted average (a 10-Q has the quarter's and the year to date's: the quarter's),
+else the public float in dollars at that day's price (Berkshire, Tyson: shares held by insiders are
+missing, so the market cap is low). Two kinds of filing errors are corrected by comparing each count with the
+filings around it (`clean`): counts tagged 1,000 or 1,000,000 times too large or small, and counts
+that already include a split later than their date.
 
 Limitations: a company is matched only if SEC still lists one of its tickers or its name matches
 (delisted companies are often found by name only); ETFs and funds have no count; for ADRs, SEC

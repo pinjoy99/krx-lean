@@ -20,8 +20,7 @@ namespace QuantConnect.Krx
     /// from SEC: MarketCap, SharesOutstanding, CompanyId and CIK (both the CIK), HasFundamentalData,
     /// revenue, net income and operating cash flow (TwelveMonths), equity and total assets (every
     /// period: the latest balance sheet) and the ratios that follow from them. Everything else is
-    /// what LEAN gives for a missing value: NaN, 0 or null. Values of a commodity or crypto trust
-    /// (it reports income, but neither equity nor revenue) are left out: it isn't a company.
+    /// what LEAN gives for a missing value: NaN, 0 or null.
     /// </summary>
     public class UsaFundamentalDataProvider : BaseFundamentalDataProvider
     {
@@ -184,19 +183,9 @@ namespace QuantConnect.Krx
                     Revenue = Number(revenue), NetIncome = Number(income), OperatingCashFlow = Number(cash),
                     Equity = Number(equity), Assets = Number(assets),
                 };
-                if (!IsTrust(row))
-                {
-                    _rows[SecurityIdentifier.Parse(c[sid])] = row;
-                }
+                _rows[SecurityIdentifier.Parse(c[sid])] = row;
             }
             return true;
         }
-
-        private static bool Reported(double x) => !double.IsNaN(x) && x != 0;
-
-        /// <summary>GLD, SLV, IBIT: they file with SEC, their "income" is the metal's or coin's price
-        /// gain, and they report neither stockholders' equity nor revenue.</summary>
-        private static bool IsTrust(Row r) => (Reported(r.NetIncome) || Reported(r.Assets))
-                                              && !Reported(r.Equity) && !Reported(r.Revenue);
     }
 }

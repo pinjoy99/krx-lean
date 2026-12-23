@@ -38,6 +38,7 @@ import gzip
 import io
 import json
 import logging
+import math
 import os
 import re
 import zipfile
@@ -101,7 +102,8 @@ def shares_rows(facts: dict) -> list[tuple]:
     out = []
     for taxonomy, name in CONCEPTS:
         units = facts.get("facts", {}).get(taxonomy, {}).get(name, {}).get("units", {})
-        for f in units.get("shares", []):
+        # latest start last: of a quarter's and the year to date's averages, the quarter's
+        for f in sorted(units.get("shares", []), key=lambda f: f.get("start") or ""):
             try:
                 val = int(float(f["val"]))
             except (KeyError, TypeError, ValueError):
@@ -285,10 +287,26 @@ class Companies:
         return [cik for _, cik in sorted(found, reverse=True)]
 
 
+FUND = re.compile(r"\bet[fn]\b|^(?!.*\b(royalty|mining|mines)\b)(?=.*\b(trust|funds?)\b).*\b(gold|silver|platinum|palladium"
+                  r"|precious metals?|bitcoin|ether|ethereum|solana|xrp|litecoin|dogecoin|crypto\w*|commodit(y|ies)"
+                  r"|oil|gasoline|natural gas|currency\w*)\b", re.I)
+
+
+def is_commodity_fund(name: str) -> bool:
+    """A fund holding metal, coins, commodities or currencies, by its SEC name (SPDR GOLD TRUST,
+    iShares Bitcoin Trust ETF): it files with SEC like a company but isn't one. Its "net income"
+    is the price gain."""
+    return bool(FUND.search(name))
+
+
 class SharesSeries:
-    """One company's shares counts: per filing the cover page's count (summed over share
-    classes), else the balance sheet's, else the weighted average, else the public float in
-    dollars (``is_float``: turned into shares at the security's price on its as-of date)."""
+    """One company's shares counts: per filing the cover page's count, else the balance sheet's,
+    else the weighted average, else the public float in dollars (``is_float``: turned into shares at
+    the security's price on its as-of date). SEC's company facts hold one count per date, except
+    the averages: a 10-Q has the quarter's and the year to date's. They are never added; the last
+    one, the quarter's, is used."""
+
+    NEAR = 4            # filings on each side that ``clean`` compares a count with
 
     def __init__(self, facts: list[tuple]):
         by_accn: dict[str, dict] = {}
@@ -303,15 +321,69 @@ class SharesSeries:
             r = min(k[0] for k in a["by"])
             end = max(e for k, e in a["by"] if k == r)
             vals = a["by"][(r, end)]
-            shares = vals[0] if len(set(vals)) == 1 else sum(set(vals))
+            shares = vals[-1]
             avail = (dt.date.fromisoformat(a["filed"]) + dt.timedelta(days=1)).strftime("%Y%m%d")
-            points.append((avail, end.replace("-", ""), shares, r == len(CONCEPTS)))
+            points.append((avail, end.replace("-", ""), shares, r == len(CONCEPTS), r))
         points.sort()
+        self.ranks = [p[4] for p in points]
+        points = [p[:4] for p in points]
         self.points = points
         self.avail = [p[0] for p in points]
         # the last day each count is used: MAX_AGE_DAYS after it became available
         self.expires = [(dt.date(int(a[:4]), int(a[4:6]), int(a[6:])) + dt.timedelta(days=MAX_AGE_DAYS)).strftime("%Y%m%d")
                         for a in self.avail]
+
+    def clean(self, split_factor, close_on=None) -> "SharesSeries":
+        """A copy with two kinds of filing errors corrected, for a security with these split
+        factors (``split_factor(day)``) and closes. Each count is compared with the median of the
+        filings around it, all in today's shares:
+
+        * tagged in thousands or millions once too often, or not at all (YUM's 2016 count was a
+          million times too large): divided or multiplied by that power of 1000;
+        * filed after a split, for a date before it: the averages and balance sheet counts are
+          already restated by then (Alphabet, July 2022), the cover page's usually not. The reading
+          closer to the other filings is taken.
+
+        Later filings only help to recognize such an error; the count itself stays the filing's."""
+        def shares(value, asof, is_float):
+            if is_float:
+                close = close_on(asof) if close_on else None
+                return value / close / split_factor(asof) if close and split_factor(asof) else 0
+            return value / split_factor(asof) if split_factor(asof) else 0
+
+        points, norm = [], []
+        for (avail, asof, value, is_float), rank in zip(self.points, self.ranks):
+            if not is_float and rank > 0 and asof < avail and split_factor(asof) != split_factor(avail):
+                asof_used = avail
+            else:
+                asof_used = asof
+            points.append([avail, asof_used, value, is_float])
+            norm.append(shares(value, asof_used, is_float))
+        out = [tuple(p) for p in points]
+        for i, (avail, asof_used, value, is_float) in enumerate(points):
+            near = sorted(x for x in norm[max(0, i - self.NEAR):i] + norm[i + 1:i + 1 + self.NEAR] if x > 0)
+            if len(near) < 2 or norm[i] <= 0:
+                continue
+            middle = near[(len(near) - 1) // 2]
+            asof = self.points[i][1]
+            choices = [(norm[i], asof_used)]
+            if not is_float and split_factor(asof) != split_factor(avail):
+                other = avail if asof_used == asof else asof
+                choices.append((shares(value, other, False), other))
+            best = None
+            for x, day in choices:
+                off = math.log10(x / middle)
+                k = round(off / 3)
+                if k and abs(off - 3 * k) > 0.7:        # not a clean power of 1000: leave it
+                    k = 0
+                left = abs(off - 3 * k)
+                if best is None or (abs(k), left) < best[:2]:
+                    best = (abs(k), left, k, day)
+            _, _, k, day = best
+            out[i] = (avail, day, value / 1000 ** k if k else value, is_float)
+        copy = object.__new__(SharesSeries)
+        copy.__dict__.update(self.__dict__, points=out)
+        return copy
 
     def published_between(self, first: str, last: str) -> int:
         return bisect.bisect_right(self.avail, last) - bisect.bisect_left(self.avail, first)

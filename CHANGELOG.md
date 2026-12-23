@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.66 — 2026-12-23
+
+- **US market caps corrected. Results of `top-market-cap` and `value` backtests made before this
+  release are wrong**: run `klean update data`, then the backtests again. Four errors:
+  - A quarterly report has two average share counts, the quarter's and the year to date's. They were
+    added up, which doubled the market cap of about 1 in 10 large companies (Meta, Mastercard, Comcast, UPS).
+    Now the quarter's is used.
+  - A few filings give the count 1,000 or 1,000,000 times too large (YUM in 2016, Edison
+    International and Carnival in 2020 and 2021), which put those companies at the top of the ranking.
+    Such slips are recognized by comparing with the company's other filings.
+  - A filing made just after a split often restates the count before it: the split was applied
+    twice (Alphabet in 2022: 20 times too large for a quarter).
+  - Gold, silver, crypto and commodity funds are recognized by their SEC name and treated like other
+    ETFs. The rule before (neither equity nor revenue reported) also hid real companies: Buckeye Partners,
+    Capital Clean Energy, and others such as KKR for a time.
+
 ## 0.0.65 — 2026-12-23
 
 - **US strategies are plain QuantConnect code**: the same `main.py` (or `Main.cs`) runs in
