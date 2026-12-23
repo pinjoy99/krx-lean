@@ -40,6 +40,9 @@ class UnitsTest(unittest.TestCase):
         self.assertEqual(build.kind_of("ABCDR", "Abc Acquisition Corp. Rights"), "right")
         self.assertEqual(build.kind_of("BAC.PRL", "Bank of America 7.25% Non-Cumulative Perpetual Preferred"), "preferred")
         self.assertEqual(build.kind_of("BRK.B", "Berkshire Hathaway Inc. Class B"), "common")
+        self.assertEqual(build.kind_of("XAGEW", "LONGEVITY HEALTH HLDGS INC WT EXP 07/12/2028"), "warrant")
+        self.assertEqual(build.kind_of("FCNCP", "First Citizens BancShares, Inc. Depositary Shares"), "preferred")
+        self.assertEqual(build.kind_of("NTES", "NetEase, Inc. American Depositary Shares"), "common")
         self.assertEqual(build.kind_of("SPY", "SPDR S&P 500 ETF Trust"), "common")
 
     def test_factor_rows(self):

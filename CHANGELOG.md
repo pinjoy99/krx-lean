@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.67 — 2026-12-23
+
+- **US market caps: the errors 0.0.66 left. Run `klean update data`, then your US backtests again.** The
+  first run reads about 3,000 annual reports from sec.gov (some 10 minutes, needs `SEC_USER_AGENT`).
+  - **Foreign companies**: what trades in the US is often a depositary share (ADS) for several ordinary
+    shares, and filings count the ordinary ones (TSMC 5 per ADS, LATAM 2,000). The ratio is now read from
+    each annual report's cover page (`usa_lean/ads.py`), and the count divided by it. An ADS
+    whose ratio isn't found gets no market cap.
+  - **Filings 1,000 times off, many in a row** (Chesapeake Utilities, Repay): 0.0.66 only recognized
+    single ones. All of a company's filings are now judged together, with its trading volume.
+  - ETNs and ETFs no longer get the size of the bank or sponsor that issues them, and warrants
+    ("WT") and depositary shares of preferred stock are no longer taken for common stock.
+
 ## 0.0.66 — 2026-12-23
 
 - **US market caps corrected. Results of `top-market-cap` and `value` backtests made before this

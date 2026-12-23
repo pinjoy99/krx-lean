@@ -101,13 +101,14 @@ def sid(first_ticker: str, first_date: str) -> str:
 def kind_of(symbol: str, name: str) -> str:
     """common (stocks and ETFs), preferred, warrant, right or unit, from the asset name."""
     n = f" {name.lower()} "
-    if re.search(r"\bwarrants?\b", n) or symbol.endswith((".WS", ".W")):
+    if re.search(r"\bwarrants?\b|\bwts?\b", n) or symbol.endswith((".WS", ".W")):
         return "warrant"
     if re.search(r"\brights?\b", n) and "rights offering" not in n:
         return "right"
     if re.search(r"\bunits?\b", n) or symbol.endswith(".U"):
         return "unit"
-    if re.search(r"\b(preferred|pfd|perpetual|cumulative)\b", n) or ".PR" in symbol:
+    if (re.search(r"\b(preferred|pfd|perpetual|cumulative)\b", n) or ".PR" in symbol
+            or re.search(r"\bdepositary shares?\b", n) and not edgar.ads.DEPOSITARY.search(n)):
         return "preferred"
     return "common"
 
@@ -734,7 +735,7 @@ def build(root: Path) -> dict:
         kind = kind_of(sec.ticker, name)
         ciks = (companies.match([x.ticker for x in sec.segments], name, sec.first, sec.last)
                 if companies.ok and kind not in NOT_IN_COARSE else [])
-        ciks = [c for c in ciks if not edgar.is_commodity_fund(companies.names.get(c, ""))]
+        ciks = [c for c in ciks if not edgar.is_commodity_fund(companies.names.get(c, "")) and not edgar.is_fund_or_note(name)]
         cik = ciks[0] if ciks else None
         sec_rows.append([sec.permtick, the_sid, ";".join(s.ticker for s in sec.segments), sec.first, sec.last,
                          "yes" if sec.active else "no", sec.asset.get("exchange", ""), kind, name,
@@ -743,7 +744,6 @@ def build(root: Path) -> dict:
             continue
         cap["securities_matched"] += cik is not None
         cap["active_matched"] += cik is not None and sec.active
-        series = [companies.series[c] for c in ciks]
         fdays, ftexts = fundamentals.text_steps([fund[c] for c in ciks if c in fund])
         k, last_k = 0, len(fdays) - 1
         dates = [d for d, _, _, _ in life]
@@ -752,7 +752,14 @@ def build(root: Path) -> dict:
             i = bisect.bisect_right(dates, day) - 1
             return life[max(i, 0)][2] if life else None
         factor = factors_on(rows)
-        series = [s.clean(lambda day: float(factor(day)[1]), close_on) for s in series]
+
+        def traded(day, life=life, dates=dates):
+            i = bisect.bisect_right(dates, day)
+            a = max(0, i - 60)
+            some = sorted(c * v for _, _, c, v in life[a:max(i, a + 20)])
+            return some[len(some) // 2] if some else None
+        series = [companies.series[c].clean(lambda day: float(factor(day)[1]), close_on, companies.ratios.of(c, name), traded)
+                  for c in ciks]
         fdates = [r[0] for r in rows]
         j, last_row = 0, len(rows) - 1
         cik_text = cik or ""

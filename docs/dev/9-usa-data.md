@@ -220,14 +220,18 @@ no sector limit: `earnings-yield` and `book-to-price` often lean to banks and en
 How a count is chosen (`usa_lean/sec.py`, `SharesSeries`): per filing the cover page's, else the balance
 sheet's, else the weighted average (a 10-Q has the quarter's and the year to date's: the quarter's),
 else the public float in dollars at that day's price (Berkshire, Tyson: shares held by insiders are
-missing, so the market cap is low). Two kinds of filing errors are corrected by comparing each count with the
-filings around it (`clean`): counts tagged 1,000 or 1,000,000 times too large or small, and counts
-that already include a split later than their date.
+missing, so the market cap is low). Filing errors are corrected
+by judging all of a company's filings together (`clean`): counts 1,000 or 1,000,000 times too large
+or small, another number in the count's place, and counts that already include a split later than
+their date.
+
+Foreign companies' filings count ordinary shares, and their US listing is often an ADS for several
+of them. `usa_lean/ads.py` reads the ratio from each annual report's cover page on sec.gov (part of
+`usa-lean sec` and `all`; kept in `raw/sec/ads.csv.gz` with the wording found), and counts are divided
+by it. An ADS whose ratio isn't found has no market cap.
 
 Limitations: a company is matched only if SEC still lists one of its tickers or its name matches
-(delisted companies are often found by name only); ETFs and funds have no count; for ADRs, SEC
-counts are the foreign company's ordinary shares, not ADSs, so their market cap is off by the ADS
-ratio; companies with several listed share classes (GOOG, GOOGL) show the company's total market
+(delisted companies are often found by name only); ETFs and funds have no count; companies with several listed share classes (GOOG, GOOGL) show the company's total market
 cap on each (as LEAN's Morningstar data does). Banks that file with bank regulators instead of SEC (First
 Republic, Signature) have none. The build log's `market_caps` tells how much of the
 trading has one (`dollar_volume_with_cap`).

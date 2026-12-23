@@ -161,8 +161,26 @@ class SecTest(unittest.TestCase):
         self.assertEqual([round(x, 6) for x in got(million.clean(one))], [400, 390, 380, 370, 360])
         growth = series([(*q[0], 10), (*q[1], 11), (*q[2], 60), (*q[3], 61), (*q[4], 62)])       # a merger: kept
         self.assertEqual(got(growth.clean(one)), [10, 11, 60, 61, 62])
-        first = series([(*q[0], 1_000_000), (*q[1], 1)])             # two filings: nobody knows which is right
-        self.assertEqual(got(first.clean(one)), [1_000_000, 1])
+        first = series([(*q[0], 1_000_000), (*q[1], 1)])             # two filings: too large is the usual error
+        self.assertEqual(got(first.clean(one)), [1, 1])
+        # Chesapeake Utilities: many filings in a row, most of them wrong
+        many = series([(*q[0], 17_700_000), (*q[1], 17_800_000_000), (*q[2], 22_200_000), (*q[3], 22_300_000_000),
+                       (*q[4], 22_400_000_000), ("2017-04-30", "2017-05-10", 22_800_000_000)])
+        self.assertEqual(got(many.clean(one)), [17_700_000, 17_800_000, 22_200_000, 22_300_000, 22_400_000, 22_800_000])
+        # CIT: another number in the count's place, in one filing: its average count is used
+        dei, avg = "EntityCommonStockSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"
+        cit = sec.SharesSeries([(n, f"a{i}", end, filed, v) for i, ((end, filed), a, b) in enumerate(zip(q, (98, 99, 5131, 99, 99), (98, 98, 97, 98, 98)))
+                                for n, v in ((dei, a), (avg, b))])
+        self.assertEqual(got(cit.clean(one)), [98, 99, 97, 99, 99])
+        # every filing 1000 times too large: only the trading tells ($1m a day of a $1tn company)
+        wrong = series([(*x, 10_000_000_000) for x in q])
+        self.assertEqual(got(wrong.clean(one, lambda d: 100.0)), [10_000_000_000] * 5)
+        self.assertEqual(got(wrong.clean(one, lambda d: 100.0, None, lambda d: 1e6)), [10_000_000] * 5)
+        self.assertEqual(got(wrong.clean(one, lambda d: 100.0, None, lambda d: 1e9)), [10_000_000_000] * 5)
+        # Alibaba: an 8-for-1 share split and 8 shares per ADS from then on; no ratio known: no count
+        ali = series([(*q[0], 2600), (*q[1], 21_000)])
+        self.assertEqual(got(ali.clean(one, None, lambda d: 1.0 if d < "20160501" else 8.0)), [2600, 2625])
+        self.assertEqual(got(ali.clean(one, None, lambda d: None)), [])
         # a 20-for-1 split on 2016-08-05, between the third count's date and its filing
         split = lambda day: 0.05 if day < "20160805" else 1.0
         shares = lambda s: [round(p[2] / split(p[1])) for p in s.clean(split).points]
@@ -170,6 +188,11 @@ class SecTest(unittest.TestCase):
                             ("EntityCommonStockSharesOutstanding", 2000)):        # restated, not restated, restated cover
             s = series([(*q[0], 100), (*q[1], 100), (*q[2], third), (*q[3], 2000), (*q[4], 2000)], name)
             self.assertEqual(shares(s), [2000] * 5, (name, third))
+
+    def test_funds_and_notes_are_not_their_issuer(self):
+        for n in ("Bank of Montreal ZC SP ETN REDEEM 08/01/2038 USD 50 - Ser D FNGU", "ProShares Ultra Silver", "Some ETF"):
+            self.assertTrue(sec.is_fund_or_note(n), n)
+        self.assertFalse(sec.is_fund_or_note("UBS Group AG"))
 
     def test_commodity_funds(self):
         for n in ("SPDR GOLD TRUST", "iShares Bitcoin Trust ETF", "ISHARES SILVER TRUST", "World Gold Trust",

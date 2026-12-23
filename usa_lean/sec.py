@@ -1,4 +1,5 @@
 """Shares outstanding from SEC EDGAR, for US market caps (phase 2 of docs/dev/8-roadmap.md).
+(Ordinary shares per ADS, for foreign companies: ``usa_lean.ads``.)
 
 Download (``usa-lean sec``): SEC's two nightly bulk files, then a compact extract of them.
 
@@ -46,7 +47,7 @@ from pathlib import Path
 
 import requests
 
-from usa_lean import fundamentals
+from usa_lean import ads, alpaca, fundamentals
 
 log = logging.getLogger(__name__)
 
@@ -181,7 +182,10 @@ def scrape(root: Path, keep: bool = False, max_age_days: int = 7) -> dict:
     if (out.exists() and (d / "fundamentals.csv.gz").exists()          # (fundamentals: since 0.0.61)
             and (dt.datetime.now().timestamp() - out.stat().st_mtime) < max_age_days * 86400):
         log.info("sec: the extract is less than %d days old, kept (--force to download again)", max_age_days)
-        return {"downloaded": False}
+        stats = {"downloaded": False}
+        if not ads.path(root).exists():                                 # (since 0.0.67)
+            stats["ads"] = ads.scrape(root, user_agent(), alpaca.known_names(root))
+        return stats
     ua = user_agent()
     session = requests.Session()
     for url in (FACTS_URL, SUBMISSIONS_URL):
@@ -192,6 +196,7 @@ def scrape(root: Path, keep: bool = False, max_age_days: int = 7) -> dict:
     if not keep:
         for name in ("companyfacts.zip", "submissions.zip"):
             (d / name).unlink(missing_ok=True)
+    stats["ads"] = ads.scrape(root, ua, alpaca.known_names(root))
     stats["downloaded"] = True
     log.info("sec: %s", stats)
     return stats
@@ -253,6 +258,7 @@ class Companies:
         if not self.ok:
             return
         facts: dict[str, list[tuple]] = {}
+        self.ratios = ads.Ratios(root)
         for r in _read_gz(d / "shares.csv.gz"):
             facts.setdefault(r["cik"], []).append((r["concept"], r["accn"], r["end"], r["filed"], int(r["val"])))
         self.series = {cik: SharesSeries(rows) for cik, rows in facts.items()}
@@ -299,14 +305,25 @@ def is_commodity_fund(name: str) -> bool:
     return bool(FUND.search(name))
 
 
+ISSUER_NOTE = re.compile(r"\bET[FN]s?\b|\bexchange[- ]traded\b|\bproshares\b", re.I)
+
+
+def is_fund_or_note(name: str) -> bool:
+    """An ETF or ETN, by its Alpaca name: SEC lists the sponsor's or the issuing bank's shares (UBS for
+    its notes), which are not the size of the fund."""
+    return bool(ISSUER_NOTE.search(name))
+
+
+def _expiry(avail: str) -> str:
+    return (dt.date(int(avail[:4]), int(avail[4:6]), int(avail[6:])) + dt.timedelta(days=MAX_AGE_DAYS)).strftime("%Y%m%d")
+
+
 class SharesSeries:
     """One company's shares counts: per filing the cover page's count, else the balance sheet's,
     else the weighted average, else the public float in dollars (``is_float``: turned into shares at
     the security's price on its as-of date). SEC's company facts hold one count per date, except
     the averages: a 10-Q has the quarter's and the year to date's. They are never added; the last
     one, the quarter's, is used."""
-
-    NEAR = 4            # filings on each side that ``clean`` compares a count with
 
     def __init__(self, facts: list[tuple]):
         by_accn: dict[str, dict] = {}
@@ -317,72 +334,100 @@ class SharesSeries:
             a["filed"] = min(a["filed"], filed)
             a["by"].setdefault((rank.get(concept, 9), end), []).append(val)
         points = []
+        self.filings = []           # per filing: every (concept's rank, as-of date, value), best first
         for a in by_accn.values():
             r = min(k[0] for k in a["by"])
             end = max(e for k, e in a["by"] if k == r)
             vals = a["by"][(r, end)]
             shares = vals[-1]
             avail = (dt.date.fromisoformat(a["filed"]) + dt.timedelta(days=1)).strftime("%Y%m%d")
-            points.append((avail, end.replace("-", ""), shares, r == len(CONCEPTS), r))
+            points.append((avail, end.replace("-", ""), shares, r == len(CONCEPTS)))
+            last = {}
+            for k, e in sorted(a["by"]):
+                last[k] = (k, e.replace("-", ""), a["by"][(k, e)][-1])
+            self.filings.append((avail, end.replace("-", ""), shares, r == len(CONCEPTS), list(last.values())))
         points.sort()
-        self.ranks = [p[4] for p in points]
-        points = [p[:4] for p in points]
+        self.filings.sort(key=lambda p: p[:4])
         self.points = points
         self.avail = [p[0] for p in points]
         # the last day each count is used: MAX_AGE_DAYS after it became available
-        self.expires = [(dt.date(int(a[:4]), int(a[4:6]), int(a[6:])) + dt.timedelta(days=MAX_AGE_DAYS)).strftime("%Y%m%d")
-                        for a in self.avail]
+        self.expires = [_expiry(a) for a in self.avail]
 
-    def clean(self, split_factor, close_on=None) -> "SharesSeries":
-        """A copy with two kinds of filing errors corrected, for a security with these split
-        factors (``split_factor(day)``) and closes. Each count is compared with the median of the
-        filings around it, all in today's shares:
+    def clean(self, split_factor, close_on=None, ratio=None, traded=None) -> "SharesSeries":
+        """A copy in listed shares with filing errors corrected, for a security with these split
+        factors (``split_factor(day)``) and closes. ``ratio(day)``: ordinary shares per listed share for a count
+        published that day (``usa_lean.ads``); counts without a known ratio are dropped.
 
-        * tagged in thousands or millions once too often, or not at all (YUM's 2016 count was a
-          million times too large): divided or multiplied by that power of 1000;
-        * filed after a split, for a date before it: the averages and balance sheet counts are
-          already restated by then (Alphabet, July 2022), the cover page's usually not. The reading
-          closer to the other filings is taken.
+        Errors: a count tagged in thousands or millions once too often, in one filing (YUM, 2016) or in
+        many (Chesapeake Utilities, 2023-2025; Repay, 2023 on); another number in its place (CIT, 2021: the
+        value of its shares); one filed after a split for a date before it, which may or may not
+        include the split (the averages and balance sheets do: Alphabet, July 2022).
 
-        Later filings only help to recognize such an error; the count itself stays the filing's."""
-        def shares(value, asof, is_float):
+        Each filing can be read in a few ways: as it is, by another of its counts, divided or
+        multiplied by 1000 or a million, with or without the split. The cheapest path through all filings
+        is taken: a jump between two filings costs its size (log10), every departure from the
+        filing's own first count a little, and a market cap that the trading contradicts
+        (``traded(day)``: the usual daily dollar volume around that day; under 0.0003% or over 100% of the market
+        cap) costs as well. Later filings only help to recognize an error; the count stays the filing's own."""
+        def listed(value, asof, is_float, per):
+            sf = split_factor(asof)
             if is_float:
                 close = close_on(asof) if close_on else None
-                return value / close / split_factor(asof) if close and split_factor(asof) else 0
-            return value / split_factor(asof) if split_factor(asof) else 0
+                return value / close / sf if close and sf else 0
+            return value / per / sf if sf else 0
 
-        points, norm = [], []
-        for (avail, asof, value, is_float), rank in zip(self.points, self.ranks):
-            if not is_float and rank > 0 and asof < avail and split_factor(asof) != split_factor(avail):
-                asof_used = avail
-            else:
-                asof_used = asof
-            points.append([avail, asof_used, value, is_float])
-            norm.append(shares(value, asof_used, is_float))
-        out = [tuple(p) for p in points]
-        for i, (avail, asof_used, value, is_float) in enumerate(points):
-            near = sorted(x for x in norm[max(0, i - self.NEAR):i] + norm[i + 1:i + 1 + self.NEAR] if x > 0)
-            if len(near) < 2 or norm[i] <= 0:
-                continue
-            middle = near[(len(near) - 1) // 2]
-            asof = self.points[i][1]
-            choices = [(norm[i], asof_used)]
-            if not is_float and split_factor(asof) != split_factor(avail):
-                other = avail if asof_used == asof else asof
-                choices.append((shares(value, other, False), other))
-            best = None
-            for x, day in choices:
-                off = math.log10(x / middle)
-                k = round(off / 3)
-                if k and abs(off - 3 * k) > 0.7:        # not a clean power of 1000: leave it
-                    k = 0
-                left = abs(off - 3 * k)
-                if best is None or (abs(k), left) < best[:2]:
-                    best = (abs(k), left, k, day)
-            _, _, k, day = best
-            out[i] = (avail, day, value / 1000 ** k if k else value, is_float)
+        steps = []              # per filing: (avail, [(cost, shares in today's terms, as-of day, value, is_float)])
+        for avail, _, _, _, facts in self.filings:
+            per = ratio(avail) if ratio else 1.0
+            ways = []
+            for i, (rank, asof, value) in enumerate(facts):
+                is_float = rank == len(CONCEPTS)
+                if not is_float and not per:
+                    continue
+                base = (0.8 if is_float else 0.3) if i else 0.0
+                days = [asof]
+                if not is_float and asof < avail and split_factor(asof) != split_factor(avail):
+                    days = [avail, asof] if rank > 0 else [asof, avail]
+                for n, day in enumerate(days):
+                    x = listed(value, day, is_float, per)
+                    if x > 0:
+                        ways.append((base + 0.05 * n, x, day, value if is_float else value / per, is_float))
+            if ways:
+                steps.append((avail, ways))
+        points = []
+        if steps:
+            firsts = [math.log10(w[0][1]) for _, w in steps]
+            powers = {0} | {round((a - b) / 3) for a in (min(firsts), max(firsts)) for b in firsts}
+            powers = sorted(k for k in powers | {1} if -2 <= k <= 2)
+            paths: list[list[tuple]] = []           # per filing: (cost so far, log10 shares, previous way, point)
+            for avail, ways in steps:
+                volume = traded(avail) if traded else None
+                close = close_on(avail) if volume and close_on else None
+                here = []
+                for cost, x, day, value, is_float in ways:
+                    for k in powers:
+                        y = x / 1000 ** k
+                        c = cost + (0.3 * k if k > 0 else -0.9 * k)       # too small is rare
+                        if close and not 3e-6 <= volume / (y * split_factor(avail) * close) <= 1:
+                            c += 1.0
+                        here.append((c, math.log10(y), (avail, day, value / 1000 ** k if k else value, is_float)))
+                if not paths:
+                    paths.append([(c, y, None, p) for c, y, p in here])
+                    continue
+                before = paths[-1]
+                now = []
+                for c, y, p in here:
+                    best, at = min((b[0] + abs(y - b[1]), i) for i, b in enumerate(before))
+                    now.append((c + best, y, at, p))
+                paths.append(now)
+            at = min(range(len(paths[-1])), key=lambda i: paths[-1][i][0])
+            for ways in reversed(paths):
+                points.append(ways[at][3])
+                at = ways[at][2]
+            points.reverse()
         copy = object.__new__(SharesSeries)
-        copy.__dict__.update(self.__dict__, points=out)
+        copy.__dict__.update(self.__dict__, points=points, avail=[p[0] for p in points])
+        copy.expires = [_expiry(a) for a in copy.avail]
         return copy
 
     def published_between(self, first: str, last: str) -> int:
