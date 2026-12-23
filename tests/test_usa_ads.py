@@ -59,7 +59,7 @@ class AdsTest(unittest.TestCase):
             got = ads.ratios(text)
             self.assertTrue(got, text)
             self.assertAlmostEqual(got[0][0], want, 9, text)
-        for text in ("Each unit represents one share and one warrant", "Depositary Shares, each representing a 1/40th interest in a preferred share"):
+        for text in ("18,700,000 American Depositary Shares representing 10,000 common shares", "Each unit represents one share and one warrant", "Depositary Shares, each representing a 1/40th interest in a preferred share"):
             self.assertFalse(ads.ratios(text), text)
 
     def test_scrape_and_ratios(self):

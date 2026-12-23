@@ -183,7 +183,7 @@ def scrape(root: Path, keep: bool = False, max_age_days: int = 7) -> dict:
             and (dt.datetime.now().timestamp() - out.stat().st_mtime) < max_age_days * 86400):
         log.info("sec: the extract is less than %d days old, kept (--force to download again)", max_age_days)
         stats = {"downloaded": False}
-        if not ads.path(root).exists():                                 # (since 0.0.67)
+        if os.environ.get("SEC_USER_AGENT") or not ads.path(root).exists():       # reports not read yet
             stats["ads"] = ads.scrape(root, user_agent(), alpaca.known_names(root))
         return stats
     ua = user_agent()
@@ -314,6 +314,10 @@ def is_fund_or_note(name: str) -> bool:
     return bool(ISSUER_NOTE.search(name))
 
 
+def _days_before(day: str, n: int) -> str:
+    return (dt.date(int(day[:4]), int(day[4:6]), int(day[6:])) - dt.timedelta(days=n)).strftime("%Y%m%d")
+
+
 def _expiry(avail: str) -> str:
     return (dt.date(int(avail[:4]), int(avail[4:6]), int(avail[6:])) + dt.timedelta(days=MAX_AGE_DAYS)).strftime("%Y%m%d")
 
@@ -363,12 +367,14 @@ class SharesSeries:
         value of its shares); one filed after a split for a date before it, which may or may not
         include the split (the averages and balance sheets do: Alphabet, July 2022).
 
-        Each filing can be read in a few ways: as it is, by another of its counts, divided or
-        multiplied by 1000 or a million, with or without the split. The cheapest path through all filings
+        Filings that only repeat an older date's count, perhaps restated for a later split, are left out
+        (Alibaba's 6-K of November 2019). Each other filing can be read in a few ways: as it is, by another of
+        its counts, divided or multiplied by 1000 or a million, with or without the split, or not at all
+        (one that fits nothing: Colliers, 2025). The cheapest path through all filings
         is taken: a jump between two filings costs its size (log10), every departure from the
         filing's own first count a little, and a market cap that the trading contradicts
-        (``traded(day)``: the usual daily dollar volume around that day; under 0.0003% or over 100% of the market
-        cap) costs as well. Later filings only help to recognize an error; the count stays the filing's own."""
+        (``traded(day)``: the usual daily dollar volume around that day; under 0.0003% of the market
+        cap, 0.003% if that is over $50bn, or over 100%) costs as well. Later filings only help to recognize an error; the count stays the filing's own."""
         def listed(value, asof, is_float, per):
             sf = split_factor(asof)
             if is_float:
@@ -377,7 +383,14 @@ class SharesSeries:
             return value / per / sf if sf else 0
 
         steps = []              # per filing: (avail, [(cost, shares in today's terms, as-of day, value, is_float)])
-        for avail, _, _, _, facts in self.filings:
+        newest, since = "", ""
+        for avail, asof, _, is_float, facts in self.filings:
+            if not is_float and asof < _days_before(avail, 300):
+                continue                                    # last year's count, in this year's report
+            if asof <= newest and since >= _days_before(avail, 200):
+                continue
+            if asof > newest:
+                newest, since = asof, avail
             per = ratio(avail) if ratio else 1.0
             ways = []
             for i, (rank, asof, value) in enumerate(facts):
@@ -407,22 +420,26 @@ class SharesSeries:
                 for cost, x, day, value, is_float in ways:
                     for k in powers:
                         y = x / 1000 ** k
-                        c = cost + (0.3 * k if k > 0 else -0.9 * k)       # too small is rare
-                        if close and not 3e-6 <= volume / (y * split_factor(avail) * close) <= 1:
+                        c = cost + (0.3 * k if k > 0 else -1.3 * k)       # too small is rare
+                        size = y * split_factor(avail) * close if close else 0
+                        if size and not (3e-5 if size > 5e10 else 3e-6) <= volume / size <= 1:
                             c += 1.0
                         here.append((c, math.log10(y), (avail, day, value / 1000 ** k if k else value, is_float)))
                 if not paths:
-                    paths.append([(c, y, None, p) for c, y, p in here])
+                    paths.append([(c, y, None, p) for c, y, p in here] + [(1.0, None, None, None)])
                     continue
                 before = paths[-1]
                 now = []
                 for c, y, p in here:
-                    best, at = min((b[0] + abs(y - b[1]), i) for i, b in enumerate(before))
+                    best, at = min((b[0] + (abs(y - b[1]) if b[1] is not None else 0), i) for i, b in enumerate(before))
                     now.append((c + best, y, at, p))
+                for i in sorted(range(len(before)), key=lambda i: before[i][0])[:4]:      # this filing left out
+                    now.append((before[i][0] + 1.0, before[i][1], i, None))
                 paths.append(now)
             at = min(range(len(paths[-1])), key=lambda i: paths[-1][i][0])
             for ways in reversed(paths):
-                points.append(ways[at][3])
+                if ways[at][3]:
+                    points.append(ways[at][3])
                 at = ways[at][2]
             points.reverse()
         copy = object.__new__(SharesSeries)

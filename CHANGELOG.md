@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.68 — 2026-12-23
+
+- US market caps, what a check of 0.0.67's largest companies still showed. Run `klean update data` (reads the
+  annual reports of some more foreign companies first), then your US backtests again:
+  - counts that only repeat an earlier date, restated in a later document, are not used (Alibaba was 8 times too
+    large from November 2019 to July 2020, Lucid in early 2022);
+  - a filing whose count fits nothing is left out (Colliers, Ares, Knife River);
+  - a company with every filing for years 1,000 times too large is recognized (Repay);
+  - ADSs whose name doesn't say so and that file 10-K (Shire).
+
 ## 0.0.67 — 2026-12-23
 
 - **US market caps: the errors 0.0.66 left. Run `klean update data`, then your US backtests again.** The

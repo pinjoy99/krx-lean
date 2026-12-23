@@ -51,6 +51,7 @@ NUM = (r"(?:\d[\d,]*(?:\.\d+)?(?:\s?/\s?\d[\d,]*)?(?:st|nd|rd|th|ths)?|(?:(?:" +
        r"(?:\s?\(\s?\d[\d,.]*(?:\s?/\s?\d+)?(?:th|ths|rd|rds)?\s?\))?")
 UNIT = r"(?:american\s+deposit[ao]ry\s+(?:shares?|receipts?)|global\s+deposit[ao]ry\s+(?:shares?|receipts?)|deposit[ao]ry\s+shares?|ads?s|adrs?|gdss?|gdrs?)"
 DEPOSITARY = re.compile(r"\b(?:american|global)\s+deposit[ao]ry\b|\bads?s\b|\badrs?\b", re.I)
+FOREIGN = re.compile(r"\b(?:plc|n\.?\s?v\.?|s\.?\s?a\.?|a\.?g\.?|s\.p\.a\.?|a/s|ltd|limited)(?=\W|$)", re.I)      # in SEC names
 VERB = r"(?:represent(?:s|ing|ed)?|evidenc(?:es|ing)|equal(?:s)? to|equivalent to|corresponds? to)"
 LINK = r"[\s,;:(]*(?:the\s+)?(?:right\s+to\s+receive\s+|ownership\s+(?:of|interests?\s+in)\s+|beneficial\s+ownership\s+of\s+|an?\s+interest\s+in\s+)?"
 # "each representing five", "(each two representing three", "every five of which represent two",
@@ -107,13 +108,16 @@ def ratios(text: str) -> list[tuple[float, str]]:
         for m in rx.finditer(text):
             g = m.groupdict()
             near = text[max(0, m.start() - 160):m.end("x")]
+            before = re.search(r"(\d[\d,.]*)\s*$", near[:len(near) - (m.end("x") - m.start())])
+            if rx is LOOSE and before and (number(before[1]) or 0) > 100:
+                continue                # "18,700,000 ADSs representing ...": somebody's holding
             if not DEPOSITARY.search(near):
                 continue
             x = number(g["x"])
             per = g.get("n") or g.get("m")
             n = number(per) if per else 1
-            after = g["after"]
-            if not x or not n or not 1e-4 <= x / n <= 1e6 or re.match(r"\s*%|\s*per\s?cent|\s*warrant", after, re.I):
+            after = g["after"]          # (over 100 ADSs: somebody's holding, not the ratio)
+            if not x or not n or n > 100 or not 1e-3 <= x / n <= 1e6 or re.match(r"\s*%|\s*per\s?cent|\s*warrant", after, re.I):
                 continue
             one = re.match(r"[\s,]*(?:of\s+(?:an?|one)\s+)?(?:\(1\)\s*)?(.{0,60})", after)[1]
             if not re.search(r"share|stock|ordinary|common|class|unit|CPO|certificat|interest", one, re.I):
@@ -183,12 +187,13 @@ def _save(root: Path, rows: list[dict]) -> None:
 
 def annual_reports(root: Path, names: dict[str, str]) -> dict[str, list[tuple[str, str, str]]]:
     """cik -> [(filed, accn, form)] of the annual reports to read: of companies that file 20-F, and
-    of those whose security's name (``names``: ticker -> name) says it is a depositary share."""
+    of those that file 10-K with a security name (``names``: ticker -> name) that says it is a
+    depositary share, or with a foreign company's name (Shire plc)."""
     from usa_lean import sec
     d = root / "raw" / "sec"
     ads_tickers = {sec.norm_ticker(t) for t, n in names.items() if DEPOSITARY.search(n)}
-    named = {r["cik"] for r in sec._read_gz(d / "companies.csv.gz")
-             if ads_tickers & {sec.norm_ticker(t) for t in r["tickers"].split(";") if t}}
+    named = {r["cik"] for r in sec._read_gz(d / "companies.csv.gz") if FOREIGN.search(r["name"])
+             or ads_tickers & {sec.norm_ticker(t) for t in r["tickers"].split(";") if t}}
     out: dict[str, set] = {}
     foreign = set()
     for r in sec._read_gz(d / "shares.csv.gz"):
@@ -274,8 +279,9 @@ class Ratios:
     def __init__(self, root: Path):
         self.by: dict[str, list[tuple[str, bool, float | None]]] = {}
         for r in load(root):
+            ratio = float(r["ratio"] or 0)
             self.by.setdefault(r["cik"], []).append((r["filed"].replace("-", ""), r["ads"] == "1",
-                                                     float(r["ratio"]) if r["ratio"] else None))
+                                                     ratio if ratio >= 1e-3 else None))
         for v in self.by.values():
             v.sort()
 

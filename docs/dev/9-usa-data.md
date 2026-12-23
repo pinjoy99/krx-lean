@@ -223,7 +223,7 @@ else the public float in dollars at that day's price (Berkshire, Tyson: shares h
 missing, so the market cap is low). Filing errors are corrected
 by judging all of a company's filings together (`clean`): counts 1,000 or 1,000,000 times too large
 or small, another number in the count's place, and counts that already include a split later than
-their date.
+their date. Counts that repeat a date already known and counts that fit nothing are left out.
 
 Foreign companies' filings count ordinary shares, and their US listing is often an ADS for several
 of them. `usa_lean/ads.py` reads the ratio from each annual report's cover page on sec.gov (part of

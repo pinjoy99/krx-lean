@@ -157,7 +157,7 @@ class SecTest(unittest.TestCase):
              ("2016-10-31", "2016-11-10"), ("2017-01-31", "2017-02-10")]
         one = lambda day: 1.0
         got = lambda s: [p[2] for p in s.points]
-        million = series([(*q[0], 400), (*q[1], 390), (*q[2], 380_000_000), (*q[3], 370), (*q[4], 0.36)])
+        million = series([(*q[0], 400), (*q[1], 390), (*q[2], 380_000_000), (*q[3], 370), (*q[4], 360)])
         self.assertEqual([round(x, 6) for x in got(million.clean(one))], [400, 390, 380, 370, 360])
         growth = series([(*q[0], 10), (*q[1], 11), (*q[2], 60), (*q[3], 61), (*q[4], 62)])       # a merger: kept
         self.assertEqual(got(growth.clean(one)), [10, 11, 60, 61, 62])
@@ -167,6 +167,10 @@ class SecTest(unittest.TestCase):
         many = series([(*q[0], 17_700_000), (*q[1], 17_800_000_000), (*q[2], 22_200_000), (*q[3], 22_300_000_000),
                        (*q[4], 22_400_000_000), ("2017-04-30", "2017-05-10", 22_800_000_000)])
         self.assertEqual(got(many.clean(one)), [17_700_000, 17_800_000, 22_200_000, 22_300_000, 22_400_000, 22_800_000])
+        # Colliers: a count that fits nothing is left out; so is one for a date already known (Alibaba, Lucid)
+        odd = series([(*q[0], 50_000_000), (*q[1], 285_000), (*q[2], 50_500_000), ("2016-07-31", "2016-09-10", 404_000_000),
+                      ("2015-12-31", "2016-09-11", 29_000_000), (*q[3], 51_000_000)])
+        self.assertEqual(got(odd.clean(one)), [50_000_000, 50_500_000, 51_000_000])
         # CIT: another number in the count's place, in one filing: its average count is used
         dei, avg = "EntityCommonStockSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"
         cit = sec.SharesSeries([(n, f"a{i}", end, filed, v) for i, ((end, filed), a, b) in enumerate(zip(q, (98, 99, 5131, 99, 99), (98, 98, 97, 98, 98)))
