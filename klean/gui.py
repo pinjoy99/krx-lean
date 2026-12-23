@@ -147,7 +147,7 @@ def api_workspace(ws: Workspace, _q: dict) -> dict:
     return {"root": str(ws.root), "version": __version__, "lean_root": ws.lean_root, "market": ws.market,
             "python_venv": ws.python_venv, "lean_config": ws.lean_config, "projects": rows, "data": data,
             "doctor": [{"item": i, "ok": ok, "detail": d} for i, ok, d in [*check(ws), projects.models_row(ws)]],
-            "templates": list(projects.TEMPLATES)}
+            "templates": list(projects.MARKET_TEMPLATES[ws.market])}
 
 
 def api_projects(ws: Workspace, _q: dict) -> dict:

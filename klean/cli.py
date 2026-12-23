@@ -1044,8 +1044,8 @@ def main(argv: list[str] | None = None) -> int:
     def create_project_args(s):
         s.add_argument("name")
         s.add_argument("--language", choices=["python", "csharp"], default="python")
-        s.add_argument("--template", choices=projects.TEMPLATES, default="buy-hold",
-                       help="buy-hold (default), top-market-cap (the example strategy) or empty")
+        s.add_argument("--template", choices=projects.USA_TEMPLATES, default="buy-hold",
+                       help="buy-hold (default), top-market-cap (the example strategy), value (US workspaces: cheapest by SEC earnings) or empty")
         s.set_defaults(func=cmd_project_create)
 
     def delete_project_args(s):

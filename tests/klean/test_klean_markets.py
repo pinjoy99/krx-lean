@@ -84,7 +84,7 @@ class MarketTest(unittest.TestCase):
 
     def test_projects(self):
         for language in ("python", "csharp"):
-            for template in projects.TEMPLATES:
+            for template in projects.USA_TEMPLATES:
                 name = f"{language}-{template}"
                 p = projects.create(self.ws, name, language, template)
                 main = projects.main_file(p).read_text()
@@ -98,6 +98,13 @@ class MarketTest(unittest.TestCase):
                 nb = json.loads((p / "research.ipynb").read_text())
                 self.assertIn("usa_models", "".join(c["source"] for c in nb["cells"]))
         self.assertEqual(projects.models_row(self.ws), ("US models in projects", True, "all current"))
+
+    def test_value_template_is_for_the_us_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            krx = mock.Mock(root=Path(tmp), market="krx")
+            with self.assertRaisesRegex(KleanError, "US workspaces"):
+                projects.create(krx, "V", "python", "value")
+            self.assertFalse((Path(tmp) / "V").exists())
 
     def test_demo_projects_use_demo_tickers(self):
         (self.ws.equity / "SYNTHETIC-DEMO-DATA.txt").write_text("demo")

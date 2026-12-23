@@ -164,7 +164,7 @@ def usa_rows(ws: Workspace) -> list[tuple[str, bool, str]]:
     caps = sorted((usa / "universe").glob("*.zip"))
     rows.append(("US market caps (universe files)", True,
                  f"{len(caps)} days ({caps[0].stem} → {caps[-1].stem})" if caps else
-                 "none: only the top-market-cap template needs them (`usa-lean sec`, then `klean update data`)"))
+                 "none: only the top-market-cap and value templates need them (`usa-lean sec`, then `klean update data`)"))
     bench = "demoe" if demo else "spy"
     has = (usa / "daily" / f"{bench}.zip").exists()
     rows.append((f"{bench.upper()} (benchmark)", has or n == 0, str(usa / "daily" / f"{bench}.zip") if has else

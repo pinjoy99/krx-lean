@@ -66,9 +66,11 @@ cd ~/usa-workspace
 klean create-project UsFirst                                      # buy and hold SPY
 klean create-project UsTop --template top-market-cap --language csharp
 klean backtest UsTop
+klean create-project UsValue --template value                     # the cheapest large companies
+klean backtest UsValue --parameter metric book-to-price
 ```
 
-The templates (`buy-hold`, `top-market-cap`, `empty`; Python or C#) copy usa_lean's helpers next
+The templates (`buy-hold`, `top-market-cap`, `value`, `empty`; Python or C#) copy usa_lean's helpers next
 to the algorithm: `usa_models.py` or `UsaModels.cs` (`set_period`, the SPY benchmark
 `usa_benchmark` / `UsaModels.Benchmark`, market caps `usa_market_caps` / `UsaModels.MarketCaps`).
 Fees are LEAN's default US model (Interactive Brokers' rates). `klean doctor`, `klean status data`,
@@ -169,6 +171,21 @@ f = usa_fundamentals(coarse[0].time)       # {str(symbol.id): {"market_cap": ...
 cheap = [sid for sid, x in f.items() if x["equity"] and x["equity"] > 0 and x["market_cap"] > 0
          and x["market_cap"] / x["equity"] < 1.5]
 ```
+
+The `value` template (`examples/python/usa_value/main.py`, `examples/UsaValueAlgorithm.cs`) is a
+complete strategy: every month, the 50 cheapest of the 500 largest companies, equal weight.
+
+| Parameter | Default | |
+|---|---|---|
+| `metric` | `earnings-yield` | or `book-to-price`, `cash-flow-yield`, `sales-yield`: the value / market cap |
+| `holdings` | 50 | companies held |
+| `largest` | 500 | companies to choose from, by market cap |
+
+Companies with a negative value, or none, are left out. So are ratios no large company really has
+(earnings yield above 50%, book to price above 5, cash flow yield above 1, sales yield above 20):
+there the share count is probably wrong (a company that counts only one of its share classes).
+Smaller errors of that kind can still make a company look cheap, so look at what it holds. There is
+no sector limit: `earnings-yield` and `book-to-price` often lean to banks and energy.
 
 In an algorithm, copy `examples/python/usa_models.py` next to `main.py`. Select with LEAN's own
 coarse universe (parsed in C#, fast) and read the market caps only on the days you rebalance:

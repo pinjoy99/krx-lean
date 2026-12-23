@@ -367,16 +367,21 @@ grep -q "DEMOE (benchmark)" doctor.txt || fail "doctor doesn't check the US benc
 klean status data | grep -q "with a market cap" || fail "US data status"
 klean create-project TopPy --template top-market-cap >/dev/null
 klean create-project TopCs --template top-market-cap --language csharp >/dev/null
+klean create-project ValuePy --template value >/dev/null
+klean create-project ValueCs --template value --language csharp >/dev/null
 klean create-project HoldCs --template buy-hold --language csharp >/dev/null
 klean create-project HoldPy >/dev/null
-for p in TopPy TopCs HoldCs HoldPy; do
+for p in TopPy TopCs ValuePy ValueCs HoldCs HoldPy; do
   klean backtest $p --parameter holdings 3 >$p.txt 2>&1 || { tail -30 $p.txt; tail -30 $p/backtests/*/log.txt; fail "US template $p"; }
   beta=$(awk '$1 == "Beta" {print $2}' $p.txt)
   [ -n "$beta" ] && [ "$beta" != "0" ] || { cat $p.txt; fail "$p: Beta $beta (benchmark not loaded)"; }
 done
-py_end=$(grep -ho "END value=[0-9,]*" TopPy/backtests/*/log.txt)
-cs_end=$(grep -ho "END value=[0-9,]*" TopCs/backtests/*/log.txt)
-[ -n "$py_end" ] && [ "$py_end" = "$cs_end" ] || fail "US top market cap: Python '$py_end' and C# '$cs_end' differ"
+for t in Value Top; do
+  py_end=$(grep -ho "END value=[0-9,]*" ${t}Py/backtests/*/log.txt)
+  cs_end=$(grep -ho "END value=[0-9,]*" ${t}Cs/backtests/*/log.txt)
+  [ -n "$py_end" ] && [ "$py_end" = "$cs_end" ] || fail "US $t template: Python '$py_end' and C# '$cs_end' differ"
+  [ "$py_end" != "END value=100,000" ] || fail "US $t template: no trades"
+done
 klean live status >live.txt 2>&1 && fail "live trading allowed in a US workspace"
 grep -q "KRX-only" live.txt || fail "no KRX-only message from klean live"
 echo "US workspace: templates run in Python and C# (same result: $py_end), benchmark loaded"

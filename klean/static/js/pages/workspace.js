@@ -13,6 +13,7 @@ const TEMPLATE_INFO = {
   usa: {
     "buy-hold": "buy and hold one stock or ETF",
     "top-market-cap": "every month, the 20 largest US companies by market cap",
+    "value": "every month, the 50 cheapest of the 500 largest US companies, by earnings yield",
     "empty": "period, cash and benchmark, no trading yet",
   },
 };

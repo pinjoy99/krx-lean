@@ -16,11 +16,15 @@ CS_MODELS = REPO_ROOT / "examples" / "KrxModels.cs"
 PY_TOP_MARKET_CAP = REPO_ROOT / "examples" / "python" / "krx_top_market_cap" / "main.py"
 CS_TOP_MARKET_CAP = REPO_ROOT / "examples" / "KrxTopMarketCapAlgorithm.cs"
 TEMPLATES = ("buy-hold", "top-market-cap", "empty")
+USA_TEMPLATES = ("buy-hold", "top-market-cap", "value", "empty")     # value needs SEC fundamentals
+MARKET_TEMPLATES = {"krx": TEMPLATES, "usa": USA_TEMPLATES}
 # A US workspace (market "usa"): usa_lean's helpers and examples.
 USA_PY_MODELS = REPO_ROOT / "examples" / "python" / "usa_models.py"
 USA_CS_MODELS = REPO_ROOT / "examples" / "UsaModels.cs"
 USA_PY_TOP_MARKET_CAP = REPO_ROOT / "examples" / "python" / "usa_top_market_cap" / "main.py"
 USA_CS_TOP_MARKET_CAP = REPO_ROOT / "examples" / "UsaTopMarketCapAlgorithm.cs"
+USA_PY_VALUE = REPO_ROOT / "examples" / "python" / "usa_value" / "main.py"
+USA_CS_VALUE = REPO_ROOT / "examples" / "UsaValueAlgorithm.cs"
 MODELS = {"krx": (PY_MODELS, CS_MODELS), "usa": (USA_PY_MODELS, USA_CS_MODELS)}
 
 USA_PY_TEMPLATE = '''# region imports
@@ -268,8 +272,11 @@ def check_name(ws: Workspace, name: str) -> Path:
 def create(ws: Workspace, name: str, language: str, template: str = "buy-hold") -> Path:
     if language not in ("python", "csharp"):
         raise KleanError(f"unknown language {language!r} (python or csharp)")
-    if template not in TEMPLATES:
-        raise KleanError(f"unknown template {template!r} ({', '.join(TEMPLATES)})")
+    templates = MARKET_TEMPLATES[ws.market]
+    if template not in templates:
+        if template in USA_TEMPLATES:
+            raise KleanError(f"the {template} template is for US workspaces (`klean init DIR --market usa`)")
+        raise KleanError(f"unknown template {template!r} ({', '.join(templates)})")
     project = check_name(ws, name)
     if project.exists():
         raise KleanError(f"{project} already exists")
@@ -305,12 +312,14 @@ def _create_usa(ws: Workspace, project: Path, cls: str, language: str, template:
     project.mkdir(parents=True)
     if language == "python":
         main = {"buy-hold": USA_PY_TEMPLATE.format(**fmt), "empty": USA_PY_EMPTY.format(**fmt),
-                "top-market-cap": USA_PY_TOP_MARKET_CAP.read_text(encoding="utf-8")}[template]
+                "top-market-cap": USA_PY_TOP_MARKET_CAP.read_text(encoding="utf-8"),
+                "value": USA_PY_VALUE.read_text(encoding="utf-8")}[template]
         (project / "main.py").write_text(main.replace('"benchmark", "SPY"', f'"benchmark", "{bench}"'), encoding="utf-8")
         shutil.copy(py_models, project / py_models.name)
     else:
         main = {"buy-hold": USA_CS_TEMPLATE.format(**fmt), "empty": USA_CS_EMPTY.format(**fmt),
-                "top-market-cap": USA_CS_TOP_MARKET_CAP.read_text(encoding="utf-8")}[template]
+                "top-market-cap": USA_CS_TOP_MARKET_CAP.read_text(encoding="utf-8"),
+                "value": USA_CS_VALUE.read_text(encoding="utf-8")}[template]
         (project / "Main.cs").write_text(main.replace('"benchmark", "SPY"', f'"benchmark", "{bench}"'), encoding="utf-8")
         shutil.copy(cs_models, project / cs_models.name)
         (project / f"{cls}.csproj").write_text(CSPROJ_TEMPLATE.format(lean_bin=ws.launcher_dir), encoding="utf-8")

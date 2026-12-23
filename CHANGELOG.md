@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.62 — 2026-12-23
+
+- New US strategy template `value` (Python and C#, the same results): every month, the 50 cheapest
+  of the 500 largest US companies by SEC fundamentals, equal weight. Parameters `metric`
+  (`earnings-yield`, `book-to-price`, `cash-flow-yield`, `sales-yield`), `holdings` and `largest`.
+  `klean create-project NAME --template value`, or the GUI's New project form in a US workspace.
+
 ## 0.0.61 — 2026-12-22
 
 - US fundamentals from SEC filings, point in time: revenue, net income and operating cash flow
