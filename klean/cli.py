@@ -9,7 +9,6 @@ Setup
 Keeping up to date
     klean update data [--root DATA_ROOT]                download new days, rebuild, install into the workspace
     klean update members                                KOSPI 200 / 100 members since 2014 (data.krx.co.kr)
-    klean update archive                                other KRX data, before its Open API ends on 2027-01-29
     klean update lean [--commit C]                      rebuild LEAN at the tested (or another) commit
     klean update models NAME... | --all                 refresh projects' copies of the KRX models (.bak kept)
     klean update klean                                  git pull the krx-lean clone
@@ -677,21 +676,6 @@ def cmd_update_members(args) -> int:
     return code
 
 
-def cmd_update_archive(args) -> int:
-    """`krx-lean krx-archive` with the keys from the env file: other KRX data, before the Open API ends."""
-    ws, root, env_file = _update_setup(args)
-    if ws.market != "krx":
-        raise KleanError("the archive is KRX data; this is a US workspace")
-    from krx_lean import cli as pipeline
-    command = ["--root", str(root), "krx-archive"] + (["--check"] if args.check else []) + \
-              (["--krx-allows-later-use"] if args.krx_allows_later_use else [])
-    print(f"klean: krx-lean {' '.join(command)}", flush=True)
-    try:
-        return pipeline.main(command)
-    except SystemExit as e:
-        raise KleanError(f"{e} (keys go in {env_file})") from None
-
-
 def cmd_update(args) -> int:
     """The daily routine in one command: `krx-lean --root R all` (a US workspace: `usa-lean --root R
     all`), then `klean install data --root R`."""
@@ -1090,17 +1074,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--sample-data", action="store_true", help="also copy LEAN's sample data (US equities etc.)")
     s.set_defaults(func=cmd_init)
 
-    s = sub.add_parser("update", help="update data | members | archive | lean | models | klean | all")
+    s = sub.add_parser("update", help="update data | members | lean | models | klean | all")
     nsub = s.add_subparsers(dest="noun", metavar="<noun>")
     update_data_args(nsub.add_parser("data", help="download new KRX days, rebuild, and install into this workspace"))
     update_data_args(nsub.add_parser("members", help="download KOSPI 200 / KOSPI 100 members since 2014 (no login "
                                                      "from 2026-12-25), rebuild, and install"), func=cmd_update_members)
-    ar = nsub.add_parser("archive", help="one-off copy of KRX futures, options, bonds, gold and security masters before "
-                                         "its Open API ends on 2027-01-29")
-    ar.add_argument("--check", action="store_true", help="only ask whether your key has each service; saves nothing")
-    ar.add_argument("--krx-allows-later-use", action="store_true",
-                    help="KRX has confirmed that you may keep using the data after the service ends")
-    update_data_args(ar, func=cmd_update_archive)
     update_lean_args(nsub.add_parser("lean", help="check out a LEAN commit (default: the tested one) and rebuild"))
     update_models_args(nsub.add_parser("models", help="replace projects' copies of the KRX models with the current "
                                                       "ones (old copy kept as .bak)"))

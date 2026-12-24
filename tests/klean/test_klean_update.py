@@ -94,14 +94,6 @@ class UpdateTest(unittest.TestCase):
     def args(self, **kw):
         return type("Args", (), {"root": None, "env_file": str(Path(self.tmp.name).resolve() / "none.env"), **kw})()
 
-    def test_update_archive(self):
-        calls = []
-        with mock.patch("krx_lean.cli.main", lambda argv: calls.append(argv) or 2):
-            for allowed in (False, True):
-                code, _ = quiet(cli.cmd_update_archive, self.args(root=str(self.data_root), check=False, krx_allows_later_use=allowed))
-        self.assertEqual(code, 2)
-        self.assertEqual([c[2:] for c in calls], [["krx-archive"], ["krx-archive", "--krx-allows-later-use"]])
-
     def test_update_members(self):
         saved = {k: os.environ.pop(k) for k in ("KRX_ID", "KRX_PW") if k in os.environ}
         try:

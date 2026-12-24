@@ -11,7 +11,7 @@ from pathlib import Path
 import requests
 import urllib3
 
-from krx_lean import build, demo, dividends, krx_api, krx_archive, krx_members, lean_install, rights, scraper, verify, yahoo
+from krx_lean import build, demo, dividends, krx_api, krx_members, lean_install, rights, scraper, verify, yahoo
 from krx_lean.client import Client, redact
 
 
@@ -76,18 +76,6 @@ def _main(argv: list[str] | None = None) -> int:
     mb.add_argument("--force", action="store_true", help="re-download dates already on disk")
     mb.add_argument("--min-interval", type=float, default=1.0,
                     help="seconds between requests (default: 1; KRX asks bots to go easy)")
-
-    ar = sub.add_parser("krx-archive", help="one-off copy of futures, options, bonds, gold, more indices (2010-2019) and monthly "
-                        "security masters before KRX's Open API ends on 2027-01-29 (needs KRX_API_KEY)")
-    ar.add_argument("--datasets", default=",".join(krx_archive.DATASETS), help="comma-separated, default: %(default)s")
-    ar.add_argument("--end", default=krx_archive.LAST_DATE,
-                    help="last date YYYYMMDD (default: %(default)s; masters: always until today)")
-    ar.add_argument("--max-requests", type=int, default=krx_archive.MAX_REQUESTS,
-                    help="requests per Korean day (default: %(default)s; KRX allows 10000)")
-    ar.add_argument("--check", action="store_true", help="only ask whether your key has each service (one request each); saves nothing")
-    ar.add_argument("--krx-allows-later-use", action="store_true",
-                    help="KRX has confirmed that you may keep using the data after the service ends "
-                         "(its terms, article 11(3), say otherwise); without it nothing is downloaded")
 
     dv = sub.add_parser("dividends", help="download dividend history from data.go.kr (needs DATA_GO_KR_KEY)")
     dv.add_argument("--max-age-days", type=float, default=1, help="skip if the saved copy is newer (default: 1)")
@@ -177,36 +165,6 @@ def _main(argv: list[str] | None = None) -> int:
         except krx_api.KrxApiError as e:
             logging.error("KRX API error: %s", e)
             return 1
-    elif args.cmd == "krx-archive":
-        names = [n.strip().lower() for n in args.datasets.split(",") if n.strip()]
-        unknown = set(names) - set(krx_archive.DATASETS)
-        if unknown:
-            p.error(f"unknown dataset(s): {', '.join(sorted(unknown))}; known: {', '.join(krx_archive.DATASETS)}")
-        if not 0 < args.max_requests <= 10000:
-            p.error("--max-requests: 1 to 10000 (KRX's limit)")
-        try:
-            if args.check:
-                refused = krx_archive.check(krx_archive.client_from_env(root, args.max_requests), names)
-                return 1 if refused else 0
-            days = krx_archive.wanted(root, names, args.end)
-            todo = krx_archive.missing(root, days)
-            for n in names:
-                logging.info("krx-archive: %-18s %5d of %5d days to fetch", n, len(todo[n]), len(days[n]))
-            total = sum(map(len, todo.values()))
-            logging.info("krx-archive: %d requests, at most %d a day", total, args.max_requests)
-            if not args.krx_allows_later_use:
-                logging.warning("nothing downloaded: KRX's terms, article 11(3), say its data can't be used after the "
-                                "service ends (2027-01-29). Ask krxdata@krx.co.kr; if KRX allows it, add "
-                                "--krx-allows-later-use")
-                return 2
-            stats = krx_archive.scrape(krx_archive.client_from_env(root, args.max_requests, max(args.interval, 0.2)), root, days)
-        except krx_archive.LimitReached as e:
-            logging.error("%s: try again after midnight in Korea", e)
-            return 1
-        except krx_api.KrxApiError as e:
-            logging.error("KRX API error, stopping (re-run to resume): %s", e)
-            return 1
-        return 1 if stats["left"] else 0
     elif args.cmd == "krx-members":
         indices = [m.strip().upper() for m in args.indices.split(",") if m.strip()]
         unknown = set(indices) - set(krx_members.INDICES)

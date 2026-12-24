@@ -109,24 +109,6 @@ krx-lean --root ~/krx-data krx-members  # KOSPI 200 / 100 members since 2014 (ab
 krx-lean --root ~/krx-data build        # rebuild after the extras
 ```
 
-## Before KRX's Open API ends (2027-01-29)
-
-`klean update archive` can keep a copy of KRX data that klean doesn't use yet: futures, index options,
-derivatives indices (with the volatility index), KRX-series and bond indices, government bonds and
-gold for 2010–2019, and a security master (listing date, share class, par value) for each month.
-
-```bash
-klean update archive --check                    # which services your key has (saves nothing)
-klean update archive                            # what would be downloaded (downloads nothing)
-klean update archive --krx-allows-later-use     # download; run it again the next day to go on
-```
-
-KRX's [terms](https://openapi.krx.co.kr/contents/OPP/INFO/OPPINFO002.jsp), article 11(3), say its
-data can't be used once the agreement has ended. Ask KRX (`krxdata@krx.co.kr`) first, and use the
-last form only if it confirms that you may. Each service needs its own approval on the KRX site.
-About 17,000 requests in all, at most 9,000 a day (KRX allows 10,000), so two days. The files go to
-`raw/krx_archive/` in the data root; no backtest uses them yet.
-
 ## Check the data
 
 ```bash
