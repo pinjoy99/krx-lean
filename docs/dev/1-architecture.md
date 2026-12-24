@@ -33,6 +33,7 @@ krx_lean/            data pipeline (command `krx-lean`)
   cli.py             commands
   client.py          HTTP client (pacing, retries)
   krx_api.py         KRX Open API: daily prices, indices, security master
+  krx_archive.py     one-off copy of other KRX Open API data before it ends (2027-01-29)
   dividends.py       data.go.kr dividends
   rights.py          data.go.kr corporate-action schedules
   build.py           raw → ohlcv/, lean/, securities.csv, …

@@ -41,6 +41,7 @@ class CommandsTest(unittest.TestCase):
         self.check(["install", "data", "lean.zip"], "cmd_data_install", zip="lean.zip")
         self.check(["update", "data", "--root", "/r"], "cmd_update", root="/r")
         self.check(["update", "members"], "cmd_update_members", root=None)
+        self.check(["update", "archive", "--check"], "cmd_update_archive", check=True, krx_allows_later_use=False)
         self.check(["update", "lean", "--commit", "abc"], "cmd_lean", lean_cmd="update", commit="abc")
         self.check(["update", "lean"], "cmd_lean", lean_cmd="update", commit=LEAN_COMMIT)
         self.check(["update", "models", "--all"], "cmd_models", models_cmd="update", all=True)

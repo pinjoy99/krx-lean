@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.71 — 2026-12-24
+
+- **`klean update archive`** (`krx-lean krx-archive`): a one-off copy of KRX futures, index options, more indices,
+  government bonds, gold (2010–2019) and monthly security masters, before KRX's Open API ends on 2027-01-29.
+  It downloads nothing unless you confirm that KRX allows later use (`--krx-allows-later-use`; see its terms,
+  article 11(3)). `--check` shows which services your key has.
+
 ## 0.0.70 — 2026-12-23
 
 - **US companies only**: `f.company_reference.country_id` (LEAN's own field) now has each company's country, from its
